@@ -1,0 +1,341 @@
+import { FundItem, FundOwner, Transaction } from '../types/finance';
+import { getTodayISO } from '../utils/period';
+
+export interface BotWallet {
+  id: string;
+  name: string;
+  icon?: string;
+  balance: number;
+  owner?: 'him' | 'her' | 'S' | string;
+  color?: string;
+  balanceUpdatedAt?: number;
+}
+
+export interface BotTransaction {
+  id: string | number;
+  day?: number;
+  month?: number;
+  year?: number;
+  icon?: string;
+  title?: string;
+  category?: string;
+  amount: number;
+  who?: 'him' | 'her' | string;
+  shared?: boolean;
+  wallet: string;
+  toWallet?: string;
+  kind?: 'e' | 'i' | 't' | string;
+  note?: string;
+  updatedAt?: number;
+}
+
+export interface BotPayloadV2 {
+  _v: 2;
+  deviceId: string;
+  ts: number;
+  familyCode: string;
+  familyPin: string;
+  users?: {
+    him?: { name: string; color: string; role: string };
+    her?: { name: string; color: string; role: string };
+  };
+  wallets: BotWallet[];
+  deletedTxIds: (string | number)[];
+  transactions: BotTransaction[];
+}
+
+export interface E2EEPacket {
+  _e2ee: 1;
+  code: string;
+  iv: string;
+  cipher: string;
+  ts: number;
+}
+
+/**
+ * Thuật toán sinh topic bí mật trùng khớp 100% với `telegram-bot/bot.js`
+ * (repo `quocbaoaa-oss/video`).
+ */
+export function hashSecretTopic(code: string, pin: string): string {
+  const normalizedCode = code.trim().toUpperCase();
+  const str = `BAO_OANH_SECRET_${normalizedCode}_${pin.trim()}_v2`;
+  let h1 = 0xdeadbeef ^ str.length;
+  let h2 = 0x41c6ce57 ^ str.length;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+
+export function getBotCloudTopic(code: string, pin: string): string {
+  return `vidoi_bo_priv_${hashSecretTopic(code, pin)}`;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function deriveBotE2EEKey(code: string, pin: string): Promise<CryptoKey> {
+  const enc = new TextEncoder();
+  const normalizedCode = code.trim().toUpperCase();
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(pin.trim()),
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt: enc.encode(`ViDoi_E2EE_${normalizedCode}`),
+      iterations: 100000,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+export async function encryptBotE2EE(
+  dataObj: BotPayloadV2,
+  code: string,
+  pin: string
+): Promise<E2EEPacket> {
+  const key = await deriveBotE2EEKey(code, pin);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const plaintext = new TextEncoder().encode(JSON.stringify(dataObj));
+  const encryptedBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
+  // Web Crypto AES-GCM tự động nối authTag 16 bytes ở cuối giống hệt Node `bot.js`
+  return {
+    _e2ee: 1,
+    code: code.trim().toUpperCase(),
+    iv: bytesToBase64(iv),
+    cipher: bytesToBase64(new Uint8Array(encryptedBuf)),
+    ts: Date.now(),
+  };
+}
+
+export async function decryptBotE2EE(
+  packet: unknown,
+  code: string,
+  pin: string
+): Promise<BotPayloadV2 | null> {
+  if (!packet || typeof packet !== 'object') return null;
+  const p = packet as Partial<E2EEPacket> & Partial<BotPayloadV2>;
+  if (!p._e2ee || !p.cipher || !p.iv) {
+    return p._v === 2 ? (p as BotPayloadV2) : null;
+  }
+  try {
+    const key = await deriveBotE2EEKey(code, pin);
+    const iv = base64ToBytes(p.iv);
+    const fullCipher = base64ToBytes(p.cipher);
+    if (fullCipher.byteLength <= 16) return null;
+    const decrypted = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: iv as BufferSource },
+      key,
+      fullCipher as BufferSource
+    );
+    const text = new TextDecoder().decode(decrypted);
+    const parsed = JSON.parse(text) as BotPayloadV2;
+    return parsed && parsed._v === 2 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function botWalletToFund(bw: BotWallet): FundItem {
+  const owner: FundOwner =
+    bw.owner === 'her' ? 'wife' : bw.owner === 'him' ? 'husband' : 'shared';
+  return {
+    id: bw.id,
+    name: bw.name || bw.id,
+    owner,
+    balance: Math.round(Number(bw.balance ?? 0)),
+  };
+}
+
+export function fundToBotWallet(f: FundItem, ts: number): BotWallet {
+  const owner = f.owner === 'wife' ? 'her' : f.owner === 'husband' ? 'him' : 'S';
+  const color =
+    f.owner === 'wife'
+      ? '#EC4899,#f9a8d4'
+      : f.owner === 'husband'
+        ? '#0066FF,#38bdf8'
+        : '#10B981,#14b8a6';
+  return {
+    id: f.id,
+    name: f.name,
+    icon: f.owner === 'wife' ? '📱' : f.owner === 'husband' ? '🏦' : '💰',
+    balance: Math.round(f.balance),
+    owner,
+    color,
+    balanceUpdatedAt: ts,
+  };
+}
+
+function pad2(n: number): string {
+  return String(Math.max(1, Math.min(31, Math.floor(n)))).padStart(2, '0');
+}
+
+export function botTxToAppTx(
+  bt: BotTransaction,
+  walletNameById: Map<string, string>
+): Transaction {
+  const fallbackDate = getTodayISO();
+  const date =
+    bt.year && bt.month && bt.day
+      ? `${bt.year}-${pad2(bt.month)}-${pad2(bt.day)}`
+      : fallbackDate;
+
+  const catLower = String(bt.category ?? '').toLowerCase();
+  const isInvestCat =
+    catLower.includes('đầu tư') ||
+    catLower.includes('tiết kiệm') ||
+    catLower.includes('dau tu') ||
+    catLower.includes('tiet kiem');
+
+  const type: Transaction['type'] =
+    bt.kind === 't'
+      ? 'transfer'
+      : bt.kind === 'i'
+        ? 'income'
+        : isInvestCat
+          ? 'invest'
+          : 'expense';
+
+  const absAmt = Math.abs(Math.round(Number(bt.amount ?? 0)));
+  const amount =
+    type === 'income' || type === 'transfer' ? absAmt : -absAmt;
+
+  const walletName = walletNameById.get(bt.wallet) ?? bt.wallet;
+  const toWalletName = bt.toWallet
+    ? walletNameById.get(bt.toWallet) ?? bt.toWallet
+    : undefined;
+
+  return {
+    id: String(bt.id),
+    type,
+    investDirection: type === 'invest' ? 'in' : undefined,
+    title: String(bt.title || bt.category || 'Giao dịch từ Bot'),
+    category: String(bt.category || (type === 'income' ? 'Thu khác' : 'Khác')),
+    amount,
+    who: bt.who === 'her' ? 'Vợ' : 'Chồng',
+    wallet: walletName,
+    toWallet: type === 'transfer' ? toWalletName : undefined,
+    date,
+    reimburse: false,
+    reimbursed: false,
+  };
+}
+
+export function appTxToBotTx(
+  tx: Transaction,
+  walletIdByName: Map<string, string>,
+  fallbackTs: number
+): BotTransaction {
+  const parts = (tx.date || getTodayISO()).split('-').map(Number);
+  const year = parts[0] || new Date().getFullYear();
+  const month = parts[1] || new Date().getMonth() + 1;
+  const day = parts[2] || new Date().getDate();
+
+  const kind: BotTransaction['kind'] =
+    tx.type === 'transfer'
+      ? 't'
+      : tx.type === 'income' || (tx.type === 'invest' && tx.investDirection === 'out')
+        ? 'i'
+        : 'e';
+
+  const numericId = /^\d+$/.test(tx.id) ? Number(tx.id) : fallbackTs;
+  const walletId = walletIdByName.get(tx.wallet) ?? tx.wallet;
+  const toWalletId = tx.toWallet ? walletIdByName.get(tx.toWallet) ?? tx.toWallet : undefined;
+
+  return {
+    id: /^\d+$/.test(tx.id) ? numericId : tx.id,
+    day,
+    month,
+    year,
+    icon: tx.type === 'income' ? '💰' : tx.type === 'transfer' ? '🔄' : tx.type === 'invest' ? '📈' : '🧾',
+    title: tx.title,
+    category: tx.category,
+    amount: Math.abs(Math.round(tx.amount)),
+    who: tx.who === 'Vợ' ? 'her' : 'him',
+    shared: !tx.wallet.toLowerCase().includes('riêng'),
+    wallet: walletId,
+    ...(kind === 't' && toWalletId ? { toWallet: toWalletId } : {}),
+    kind,
+    note: tx.title,
+    updatedAt: fallbackTs,
+  };
+}
+
+export interface NtfyEventLine {
+  event?: string;
+  message?: string;
+  time?: number;
+  attachment?: { url?: string };
+}
+
+export async function fetchBotEvents(
+  topic: string,
+  since: string
+): Promise<unknown[]> {
+  const res = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}/json?poll=1&since=${encodeURIComponent(since)}`);
+  if (!res.ok) {
+    throw new Error(`ntfy.sh HTTP ${res.status}`);
+  }
+  const text = await res.text();
+  const lines = text.trim().split('\n').filter(Boolean);
+  const packets: unknown[] = [];
+
+  for (const line of lines) {
+    try {
+      const ev = JSON.parse(line) as NtfyEventLine;
+      if (!ev || ev.event !== 'message') continue;
+      let rawMsg = ev.message ?? '';
+      if (ev.attachment?.url) {
+        const attRes = await fetch(ev.attachment.url);
+        if (attRes.ok) rawMsg = await attRes.text();
+      }
+      if (!rawMsg) continue;
+      packets.push(JSON.parse(rawMsg));
+    } catch {
+      // Skip malformed line
+    }
+  }
+  return packets;
+}
+
+export async function publishToBot(
+  topic: string,
+  encryptedPacket: E2EEPacket
+): Promise<boolean> {
+  const res = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+    method: 'POST',
+    headers: {
+      Title: 'ViDoiWebAppSync',
+      Priority: 'default',
+    },
+    body: JSON.stringify(encryptedPacket),
+  });
+  return res.ok;
+}

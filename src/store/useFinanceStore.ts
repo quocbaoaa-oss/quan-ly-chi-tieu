@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CategoryGroup,
   ColorKey,
@@ -13,6 +13,20 @@ import { createSeedData } from '../data/seed';
 import { getTodayISO } from '../utils/period';
 
 const STORAGE_KEY = 'qlct_family_pwa_v1';
+const DELETED_IDS_KEY = 'qlct_deleted_tx_ids_v1';
+
+function loadDeletedIds(): string[] {
+  try {
+    const raw = localStorage.getItem(DELETED_IDS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed.map(String);
+    }
+  } catch {
+    // Ignore
+  }
+  return [];
+}
 
 function loadInitialData(): FinanceData {
   try {
@@ -84,6 +98,10 @@ function toSignedAmount(payload: TransactionPayload): number {
 
 export function useFinanceStore() {
   const [data, setData] = useState<FinanceData>(loadInitialData);
+  const [deletedTxIds, setDeletedTxIds] = useState<string[]>(loadDeletedIds);
+  const [localMutationVersion, setLocalMutationVersion] = useState(0);
+  const dataRef = useRef<FinanceData>(data);
+  dataRef.current = data;
 
   useEffect(() => {
     try {
@@ -92,6 +110,14 @@ export function useFinanceStore() {
       // Ignore quota errors
     }
   }, [data]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DELETED_IDS_KEY, JSON.stringify(deletedTxIds.slice(-300)));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [deletedTxIds]);
 
   const setFamilyName = useCallback((familyName: string) => {
     const trimmed = familyName.trim();
@@ -151,6 +177,7 @@ export function useFinanceStore() {
         transactions: [nextTx, ...prev.transactions],
       };
     });
+    setLocalMutationVersion((v) => v + 1);
   }, []);
 
   const deleteTransaction = useCallback((id: string) => {
@@ -163,6 +190,8 @@ export function useFinanceStore() {
         transactions: prev.transactions.filter((t) => t.id !== id),
       };
     });
+    setDeletedTxIds((prev) => (prev.includes(id) ? prev : [...prev.slice(-299), id]));
+    setLocalMutationVersion((v) => v + 1);
   }, []);
 
   /**
@@ -217,6 +246,7 @@ export function useFinanceStore() {
         transactions: [transferTx, ...updatedTxList],
       };
     });
+    setLocalMutationVersion((v) => v + 1);
   }, []);
 
   const addCategory = useCallback(
@@ -440,8 +470,75 @@ export function useFinanceStore() {
     setData(next);
   }, []);
 
+  const mergeFromBot = useCallback(
+    (payload: {
+      funds: FundItem[];
+      transactions: Transaction[];
+      deletedTxIds: string[];
+    }): number => {
+      const current = dataRef.current;
+      const incomingDel = new Set(payload.deletedTxIds);
+      const localTxIds = new Set(current.transactions.map((t) => t.id));
+      let addedCount = 0;
+
+      payload.transactions.forEach((tx) => {
+        if (!incomingDel.has(tx.id) && !localTxIds.has(tx.id)) {
+          addedCount++;
+        }
+      });
+
+      if (incomingDel.size > 0) {
+        setDeletedTxIds((prev) => {
+          const merged = new Set([...prev, ...incomingDel]);
+          return merged.size === prev.length ? prev : Array.from(merged).slice(-300);
+        });
+      }
+
+      setData((prev) => {
+        // 1. Hợp nhất quỹ / ví từ Bot
+        const nextFunds = [...prev.funds];
+        payload.funds.forEach((bf) => {
+          const idx = nextFunds.findIndex(
+            (f) => f.id === bf.id || f.name.toLowerCase() === bf.name.toLowerCase()
+          );
+          if (idx !== -1) {
+            nextFunds[idx] = { ...nextFunds[idx], balance: bf.balance };
+          } else {
+            nextFunds.push(bf);
+          }
+        });
+
+        // 2. Xóa các giao dịch đã xóa bên Bot & thêm giao dịch mới từ Bot
+        const delSet = new Set(payload.deletedTxIds);
+        const remaining = prev.transactions.filter((t) => !delSet.has(t.id));
+        const existingMap = new Map(remaining.map((t) => [t.id, t]));
+        payload.transactions.forEach((bt) => {
+          if (delSet.has(bt.id)) return;
+          if (!existingMap.has(bt.id)) {
+            existingMap.set(bt.id, bt);
+          }
+        });
+
+        const nextTransactions = Array.from(existingMap.values()).sort(
+          (a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id)
+        );
+
+        return {
+          ...prev,
+          funds: nextFunds,
+          transactions: nextTransactions,
+        };
+      });
+
+      return addedCount;
+    },
+    []
+  );
+
   return {
     data,
+    deletedTxIds,
+    localMutationVersion,
     setFamilyName,
     setCurrentUser,
     saveTransaction,
@@ -459,5 +556,6 @@ export function useFinanceStore() {
     importJSON,
     resetDemoData,
     replaceAllData,
+    mergeFromBot,
   };
 }

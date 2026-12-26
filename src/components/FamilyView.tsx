@@ -12,11 +12,13 @@ import { FinanceData, FundOwner, MemberRole } from '../types/finance';
 import { exportTransactionsToCSV, formatPlainVND } from '../utils/format';
 import { getPeriodLabel, isDateInPeriod } from '../utils/period';
 import { CloudSyncCard, CloudSyncCardProps } from './CloudSyncCard';
+import { BotSyncCard, BotSyncCardProps } from './BotSyncCard';
 
 interface FamilyViewProps {
   data: FinanceData;
   selectedMonth: string;
   hideBalance: boolean;
+  botSyncProps: Omit<BotSyncCardProps, 'onToast'>;
   cloudSyncProps: Omit<CloudSyncCardProps, 'defaultFamilyName' | 'onToast'>;
   onSettle: (who: MemberRole) => void;
   onOpenCategories: () => void;
@@ -31,6 +33,7 @@ export function FamilyView({
   data,
   selectedMonth,
   hideBalance,
+  botSyncProps,
   cloudSyncProps,
   onSettle,
   onOpenCategories,
@@ -149,6 +152,9 @@ export function FamilyView({
           {statusMsg}
         </div>
       )}
+
+      {/* Telegram Bot Ví Đôi (Bảo & Oanh) — 2-way E2EE Sync */}
+      <BotSyncCard {...botSyncProps} onToast={showToast} />
 
       {/* Cloud Sync (Supabase Real-time / Offline Fallback) */}
       <CloudSyncCard

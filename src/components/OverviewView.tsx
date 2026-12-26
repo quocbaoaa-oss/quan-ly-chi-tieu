@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { Bot, Eye, EyeOff } from 'lucide-react';
 import {
   CategoryGroup,
   FinanceData,
@@ -29,6 +29,8 @@ interface OverviewViewProps {
   periodMode: PeriodMode;
   selectedMonth: string;
   hideBalance: boolean;
+  botOnline?: boolean;
+  onOpenBotSettings?: () => void;
   onScopeChange: (scope: ScopeMode) => void;
   onShiftPeriod: (delta: number) => void;
   onPeriodModeChange: (mode: PeriodMode) => void;
@@ -44,6 +46,8 @@ export function OverviewView({
   periodMode,
   selectedMonth,
   hideBalance,
+  botOnline = false,
+  onOpenBotSettings,
   onScopeChange,
   onShiftPeriod,
   onPeriodModeChange,
@@ -205,7 +209,18 @@ export function OverviewView({
             <h1 className="text-base font-bold text-slate-800 truncate">{data.familyName}</h1>
           </div>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
+          {botOnline && onOpenBotSettings && (
+            <button
+              type="button"
+              onClick={onOpenBotSettings}
+              className="px-2 py-1.5 rounded-full bg-indigo-50 text-indigo-600 border border-indigo-200 text-xs font-semibold flex items-center gap-1"
+              title="Bot Ví Đôi đang đồng bộ Real-time"
+            >
+              <Bot className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Bot Online</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onSwitchUser(data.currentUser === 'Chồng' ? 'Vợ' : 'Chồng')}

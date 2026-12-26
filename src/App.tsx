@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Clock,
   Home,
@@ -16,6 +16,7 @@ import {
 } from './types/finance';
 import { useFinanceStore } from './store/useFinanceStore';
 import { useCloudSync } from './hooks/useCloudSync';
+import { useBotSync } from './hooks/useBotSync';
 import { addMonthsYM, getCurrentYearMonth } from './utils/period';
 import { OverviewView } from './components/OverviewView';
 import { HistoryView } from './components/HistoryView';
@@ -37,6 +38,19 @@ export default function App() {
     data: store.data,
     onReplaceData: store.replaceAllData,
   });
+  const bot = useBotSync({
+    onMerge: store.mergeFromBot,
+  });
+
+  // Tự động đẩy thay đổi cục bộ sang Bot Ví Đôi (không echo gói tin nhận từ Bot)
+  useEffect(() => {
+    if (store.localMutationVersion === 0 || !bot.config.enabled) return;
+    const timer = setTimeout(() => {
+      void bot.pushToBot(store.data, store.deletedTxIds);
+    }, 350);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store.localMutationVersion]);
   const [tab, setTab] = useState<AppTab>('overview');
   const [scope, setScope] = useState<ScopeMode>('all');
   const [periodMode, setPeriodMode] = useState<PeriodMode>('month');
@@ -154,6 +168,8 @@ export default function App() {
               periodMode={periodMode}
               selectedMonth={selectedMonth}
               hideBalance={hideBalance}
+              botOnline={bot.config.enabled && bot.status === 'connected'}
+              onOpenBotSettings={() => setTab('family')}
               onScopeChange={setScope}
               onShiftPeriod={handleShiftPeriod}
               onPeriodModeChange={setPeriodMode}
@@ -194,6 +210,18 @@ export default function App() {
               data={store.data}
               selectedMonth={selectedMonth}
               hideBalance={hideBalance}
+              botSyncProps={{
+                config: bot.config,
+                topic: bot.topic,
+                status: bot.status,
+                lastSyncedAt: bot.lastSyncedAt,
+                lastError: bot.lastError,
+                syncedCount: bot.syncedCount,
+                onConnect: bot.connect,
+                onDisconnect: bot.disconnect,
+                onPull: () => bot.pullFromBot('24h'),
+                onPush: () => bot.pushToBot(store.data, store.deletedTxIds),
+              }}
               cloudSyncProps={{
                 isConfigured: cloud.isSupabaseConfigured,
                 user: cloud.user,
