@@ -1,0 +1,20 @@
+{
+  "name": "Nhà Gấu & Mèo — Chi Tiêu Gia Đình",
+  "short_name": "Chi Tiêu",
+  "description": "Ứng dụng quản lý chi tiêu gia đình cho 2 vợ chồng: quỹ chung, ví riêng, đầu tư 2 chiều, chuyển quỹ nội bộ và đối soát chi hộ.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f8fafc",
+  "theme_color": "#10b981",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
