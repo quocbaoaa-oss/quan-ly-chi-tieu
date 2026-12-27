@@ -9,7 +9,7 @@ import {
   Transaction,
   TransactionPayload,
 } from '../types/finance';
-import { createSeedData } from '../data/seed';
+import { createBlankData, createSeedData } from '../data/seed';
 import { getTodayISO } from '../utils/period';
 
 const STORAGE_KEY = 'qlct_family_pwa_v1';
@@ -157,6 +157,7 @@ export function useFinanceStore() {
           editingId
             ? prev.transactions.find((t) => t.id === editingId)?.reimbursed
             : false,
+        updatedAt: Date.now(),
       };
 
       if (editingId) {
@@ -166,6 +167,7 @@ export function useFinanceStore() {
         nextFunds = applyTxToFunds(nextFunds, nextTx, 1);
         return {
           ...prev,
+          isDemoData: false,
           funds: nextFunds,
           transactions: prev.transactions.map((t) => (t.id === editingId ? nextTx : t)),
         };
@@ -173,6 +175,7 @@ export function useFinanceStore() {
 
       return {
         ...prev,
+        isDemoData: false,
         funds: applyTxToFunds(prev.funds, nextTx, 1),
         transactions: [nextTx, ...prev.transactions],
       };
@@ -463,7 +466,13 @@ export function useFinanceStore() {
 
   const resetDemoData = useCallback(() => {
     const seed = createSeedData();
+    setDeletedTxIds([]);
     setData(seed);
+  }, []);
+
+  const startBlankLedger = useCallback(() => {
+    setDeletedTxIds([]);
+    setData((prev) => createBlankData(prev.familyName));
   }, []);
 
   const replaceAllData = useCallback((next: FinanceData) => {
@@ -471,19 +480,32 @@ export function useFinanceStore() {
   }, []);
 
   const mergeFromBot = useCallback(
-    (payload: {
-      funds: FundItem[];
-      transactions: Transaction[];
-      deletedTxIds: string[];
-    }): number => {
+    (
+      payload: {
+        funds: FundItem[];
+        transactions: Transaction[];
+        deletedTxIds: string[];
+      },
+      options?: { replaceDemo?: boolean }
+    ): number => {
       const current = dataRef.current;
+      const shouldReplaceDemo = Boolean(
+        options?.replaceDemo &&
+          current.isDemoData &&
+          (payload.funds.length > 0 || payload.transactions.length > 0)
+      );
+
       const incomingDel = new Set(payload.deletedTxIds);
-      const localTxIds = new Set(current.transactions.map((t) => t.id));
-      let addedCount = 0;
+      const localMap = new Map(current.transactions.map((t) => [t.id, t]));
+      let changedCount = 0;
 
       payload.transactions.forEach((tx) => {
-        if (!incomingDel.has(tx.id) && !localTxIds.has(tx.id)) {
-          addedCount++;
+        if (incomingDel.has(tx.id)) return;
+        const existing = shouldReplaceDemo ? undefined : localMap.get(tx.id);
+        if (!existing) {
+          changedCount++;
+        } else if ((tx.updatedAt ?? 0) > (existing.updatedAt ?? 0)) {
+          changedCount++;
         }
       });
 
@@ -495,27 +517,51 @@ export function useFinanceStore() {
       }
 
       setData((prev) => {
-        // 1. Hợp nhất quỹ / ví từ Bot
-        const nextFunds = [...prev.funds];
-        payload.funds.forEach((bf) => {
-          const idx = nextFunds.findIndex(
-            (f) => f.id === bf.id || f.name.toLowerCase() === bf.name.toLowerCase()
-          );
-          if (idx !== -1) {
-            nextFunds[idx] = { ...nextFunds[idx], balance: bf.balance };
-          } else {
-            nextFunds.push(bf);
-          }
-        });
+        const replaceNow = Boolean(
+          options?.replaceDemo &&
+            prev.isDemoData &&
+            (payload.funds.length > 0 || payload.transactions.length > 0)
+        );
 
-        // 2. Xóa các giao dịch đã xóa bên Bot & thêm giao dịch mới từ Bot
+        // 1. Hợp nhất (hoặc thay dữ liệu mẫu bằng) quỹ / ví từ Bot
+        const nextFunds = replaceNow ? [...payload.funds] : [...prev.funds];
+        if (!replaceNow) {
+          payload.funds.forEach((bf) => {
+            const idx = nextFunds.findIndex(
+              (f) => f.id === bf.id || f.name.toLowerCase() === bf.name.toLowerCase()
+            );
+            if (idx !== -1) {
+              nextFunds[idx] = { ...nextFunds[idx], balance: bf.balance };
+            } else {
+              nextFunds.push(bf);
+            }
+          });
+        }
+
+        // 2. Xóa các giao dịch đã xóa bên Bot, thêm mới & cập nhật giao dịch đã sửa từ Bot (updatedAt)
         const delSet = new Set(payload.deletedTxIds);
-        const remaining = prev.transactions.filter((t) => !delSet.has(t.id));
+        const remaining = replaceNow
+          ? []
+          : prev.transactions.filter((t) => !delSet.has(t.id));
         const existingMap = new Map(remaining.map((t) => [t.id, t]));
+
         payload.transactions.forEach((bt) => {
           if (delSet.has(bt.id)) return;
-          if (!existingMap.has(bt.id)) {
+          const existing = existingMap.get(bt.id);
+          if (!existing) {
             existingMap.set(bt.id, bt);
+          } else {
+            const botNewer = (bt.updatedAt ?? 0) > (existing.updatedAt ?? 0);
+            const contentChanged =
+              existing.wallet !== bt.wallet ||
+              existing.category !== bt.category ||
+              existing.amount !== bt.amount ||
+              existing.title !== bt.title ||
+              existing.who !== bt.who ||
+              existing.type !== bt.type;
+            if (botNewer && contentChanged) {
+              existingMap.set(bt.id, { ...existing, ...bt });
+            }
           }
         });
 
@@ -523,14 +569,42 @@ export function useFinanceStore() {
           (a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id)
         );
 
+        // 3. Tự động bổ sung danh mục mới nếu Bot gửi về danh mục chưa tồn tại
+        const nextCategories = {
+          income: [...prev.categories.income],
+          expense: [...prev.categories.expense],
+          invest: [...prev.categories.invest],
+        };
+        payload.transactions.forEach((bt) => {
+          if (bt.type === 'transfer' || !bt.category) return;
+          const group = bt.type as CategoryGroup;
+          if (!nextCategories[group]) return;
+          const exists = nextCategories[group].some(
+            (c) => c.name.toLowerCase() === bt.category.toLowerCase()
+          );
+          if (!exists) {
+            nextCategories[group].push({
+              id: `bot_cat_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+              name: bt.category,
+              scope: 'Chung',
+              color: group === 'income' ? 'emerald' : group === 'invest' ? 'sky' : 'rose',
+              budget: group === 'expense' ? 0 : undefined,
+              active: true,
+            });
+          }
+        });
+
         return {
           ...prev,
+          isDemoData: replaceNow ? false : prev.isDemoData,
           funds: nextFunds,
+          categories: nextCategories,
           transactions: nextTransactions,
+          goals: replaceNow ? [] : prev.goals,
         };
       });
 
-      return addedCount;
+      return changedCount;
     },
     []
   );
@@ -555,6 +629,7 @@ export function useFinanceStore() {
     exportJSON,
     importJSON,
     resetDemoData,
+    startBlankLedger,
     replaceAllData,
     mergeFromBot,
   };

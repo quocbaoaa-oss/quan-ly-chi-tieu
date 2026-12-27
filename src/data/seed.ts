@@ -20,6 +20,7 @@ export function createSeedData(): FinanceData {
   return {
     familyName: 'Nhà Gấu & Mèo',
     currentUser: 'Chồng',
+    isDemoData: true,
     funds: [
       { id: 'f_shared', name: 'Quỹ chung', owner: 'shared', balance: 24500000 },
       { id: 'f_husband', name: 'Ví riêng Chồng', owner: 'husband', balance: 7900000 },
@@ -297,5 +298,44 @@ export function createSeedData(): FinanceData {
         color: 'emerald',
       },
     ],
+  };
+}
+
+export function createBlankData(familyName = 'Nhà Gấu & Mèo'): FinanceData {
+  return {
+    familyName,
+    currentUser: 'Chồng',
+    isDemoData: false,
+    funds: [
+      { id: 'f_shared', name: 'Quỹ chung', owner: 'shared', balance: 0 },
+      { id: 'f_husband', name: 'Ví riêng Chồng', owner: 'husband', balance: 0 },
+      { id: 'f_wife', name: 'Ví riêng Vợ', owner: 'wife', balance: 0 },
+      { id: 'f_reserve', name: 'Quỹ dự phòng', owner: 'shared', balance: 0 },
+    ],
+    categories: {
+      income: [
+        { id: 'i1', name: 'Lương Chồng', scope: 'Chung', color: 'emerald', active: true },
+        { id: 'i2', name: 'Lương Vợ', scope: 'Chung', color: 'teal', active: true },
+        { id: 'i3', name: 'Thưởng', scope: 'Riêng', color: 'amber', active: true },
+        { id: 'i4', name: 'Thu nhập thụ động', scope: 'Chung', color: 'sky', active: true },
+        { id: 'i5', name: 'Thu khác', scope: 'Chung', color: 'indigo', active: true },
+      ],
+      expense: [
+        { id: 'e1', name: 'Ăn uống', scope: 'Chung', color: 'amber', budget: 3000000, active: true },
+        { id: 'e2', name: 'Đi chợ', scope: 'Chung', color: 'emerald', budget: 5000000, active: true },
+        { id: 'e3', name: 'Hóa đơn', scope: 'Chung', color: 'rose', budget: 10000000, active: true },
+        { id: 'e4', name: 'Di chuyển', scope: 'Chung', color: 'sky', budget: 2000000, active: true },
+        { id: 'e5', name: 'Con cái', scope: 'Chung', color: 'indigo', budget: 4000000, active: true },
+        { id: 'e6', name: 'Cá nhân', scope: 'Riêng', color: 'teal', budget: 1500000, active: true },
+      ],
+      invest: [
+        { id: 'v1', name: 'Tiết kiệm có kỳ hạn', scope: 'Chung', color: 'sky', active: true },
+        { id: 'v2', name: 'Chứng khoán / ETF', scope: 'Chung', color: 'indigo', active: true },
+        { id: 'v3', name: 'Vàng tích lũy', scope: 'Chung', color: 'amber', active: true },
+        { id: 'v4', name: 'Quỹ mở', scope: 'Riêng', color: 'teal', active: true },
+      ],
+    },
+    transactions: [],
+    goals: [],
   };
 }

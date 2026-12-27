@@ -60,6 +60,16 @@ export default function App() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [updateReg, setUpdateReg] = useState<ServiceWorkerRegistration | null>(null);
+
+  useEffect(() => {
+    const onUpdate = (e: Event) => {
+      const reg = (e as CustomEvent<ServiceWorkerRegistration>).detail;
+      if (reg?.waiting) setUpdateReg(reg);
+    };
+    window.addEventListener('pwa-update-available', onUpdate);
+    return () => window.removeEventListener('pwa-update-available', onUpdate);
+  }, []);
 
   const handleShiftPeriod = (delta: number) => {
     const step = periodMode === 'year' ? delta * 12 : periodMode === 'quarter' ? delta * 3 : delta;
@@ -161,6 +171,18 @@ export default function App() {
       {/* Main Content */}
       <main className="flex-1 min-w-0 px-4 pt-4 pb-28 md:p-8">
         <div className="max-w-2xl mx-auto">
+          {updateReg && (
+            <div className="mb-3 p-3 rounded-2xl bg-emerald-600 text-white text-xs shadow-md flex items-center justify-between gap-3">
+              <span className="font-medium">Đã có phiên bản WebApp mới!</span>
+              <button
+                type="button"
+                onClick={() => updateReg.waiting?.postMessage({ type: 'SKIP_WAITING' })}
+                className="px-3 py-1.5 rounded-xl bg-white text-emerald-700 font-bold shrink-0"
+              >
+                Cập nhật ngay
+              </button>
+            </div>
+          )}
           {tab === 'overview' && (
             <OverviewView
               data={store.data}
@@ -217,6 +239,7 @@ export default function App() {
                 lastSyncedAt: bot.lastSyncedAt,
                 lastError: bot.lastError,
                 syncedCount: bot.syncedCount,
+                isDemoData: store.data.isDemoData,
                 onConnect: bot.connect,
                 onDisconnect: bot.disconnect,
                 onPull: () => bot.pullFromBot('24h'),
@@ -243,6 +266,7 @@ export default function App() {
               onSetFamilyName={store.setFamilyName}
               onExportJSON={store.exportJSON}
               onImportJSON={store.importJSON}
+              onStartBlank={store.startBlankLedger}
               onResetDemo={store.resetDemoData}
             />
           )}

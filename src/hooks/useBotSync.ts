@@ -54,11 +54,14 @@ function loadBotConfig(): BotConfig {
 }
 
 interface UseBotSyncOptions {
-  onMerge: (payload: {
-    funds: FundItem[];
-    transactions: Transaction[];
-    deletedTxIds: string[];
-  }) => number;
+  onMerge: (
+    payload: {
+      funds: FundItem[];
+      transactions: Transaction[];
+      deletedTxIds: string[];
+    },
+    options?: { replaceDemo?: boolean }
+  ) => number;
 }
 
 export function useBotSync({ onMerge }: UseBotSyncOptions) {
@@ -86,7 +89,7 @@ export function useBotSync({ onMerge }: UseBotSyncOptions) {
   );
 
   const applyDecodedPayload = useCallback(
-    (payload: BotPayloadV2, currentDeviceId: string): number => {
+    (payload: BotPayloadV2, currentDeviceId: string, replaceDemo = false): number => {
       if (!payload || payload._v !== 2) return 0;
       if (payload.deviceId === currentDeviceId) return 0;
 
@@ -105,7 +108,10 @@ export function useBotSync({ onMerge }: UseBotSyncOptions) {
         ? payload.deletedTxIds.map(String)
         : [];
 
-      const added = onMergeRef.current({ funds, transactions, deletedTxIds });
+      const added = onMergeRef.current(
+        { funds, transactions, deletedTxIds },
+        { replaceDemo }
+      );
       if (added > 0) setSyncedCount((prev) => prev + added);
       return added;
     },
@@ -113,7 +119,11 @@ export function useBotSync({ onMerge }: UseBotSyncOptions) {
   );
 
   const pullFromBot = useCallback(
-    async (since = '24h', overrideCfg?: BotConfig): Promise<BotSyncResult> => {
+    async (
+      since = '24h',
+      overrideCfg?: BotConfig,
+      options?: { replaceDemo?: boolean }
+    ): Promise<BotSyncResult> => {
       const cfg = overrideCfg ?? config;
       const targetTopic = getBotCloudTopic(cfg.familyCode, cfg.familyPin);
       setStatus('syncing');
@@ -127,7 +137,11 @@ export function useBotSync({ onMerge }: UseBotSyncOptions) {
           const decoded = await decryptBotE2EE(pkt, cfg.familyCode, cfg.familyPin);
           if (!decoded) continue;
           decodedCount++;
-          mergedTotal += applyDecodedPayload(decoded, cfg.deviceId);
+          mergedTotal += applyDecodedPayload(
+            decoded,
+            cfg.deviceId,
+            Boolean(options?.replaceDemo && decodedCount === 1)
+          );
         }
 
         setStatus('connected');
@@ -265,7 +279,11 @@ export function useBotSync({ onMerge }: UseBotSyncOptions) {
   }, [config.enabled, config.familyCode, config.familyPin, config.deviceId, topic, pullFromBot, applyDecodedPayload]);
 
   const connect = useCallback(
-    async (familyCode: string, familyPin: string): Promise<BotSyncResult> => {
+    async (
+      familyCode: string,
+      familyPin: string,
+      replaceDemo = false
+    ): Promise<BotSyncResult> => {
       const nextCfg: BotConfig = {
         ...config,
         enabled: true,
@@ -273,7 +291,7 @@ export function useBotSync({ onMerge }: UseBotSyncOptions) {
         familyPin: familyPin.trim() || '2611',
       };
       setConfig(nextCfg);
-      return pullFromBot('24h', nextCfg);
+      return pullFromBot('24h', nextCfg, { replaceDemo });
     },
     [config, pullFromBot]
   );

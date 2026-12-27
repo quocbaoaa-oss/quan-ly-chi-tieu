@@ -197,6 +197,59 @@ function pad2(n: number): string {
   return String(Math.max(1, Math.min(31, Math.floor(n)))).padStart(2, '0');
 }
 
+export function normalizeBotCategory(
+  rawCategory: string,
+  type: Transaction['type'],
+  who: 'Chồng' | 'Vợ',
+  title?: string
+): string {
+  if (type === 'transfer') return 'Chuyển quỹ';
+
+  const raw = String(rawCategory ?? '').trim();
+  const c = raw.toLowerCase();
+  const t = String(title ?? '').toLowerCase();
+
+  if (type === 'income') {
+    if (c.includes('lương') || c.includes('luong') || c.includes('thưởng') || c.includes('thuong')) {
+      if (t.includes('thưởng') || t.includes('thuong') || (c.includes('thưởng') && !c.includes('lương'))) {
+        return 'Thưởng';
+      }
+      return who === 'Vợ' ? 'Lương Vợ' : 'Lương Chồng';
+    }
+    if (c.includes('thụ động') || c.includes('lãi') || c.includes('cổ tức')) return 'Thu nhập thụ động';
+    return raw || 'Thu khác';
+  }
+
+  if (type === 'invest') {
+    if (c.includes('tiết kiệm') || c.includes('tiet kiem')) return 'Tiết kiệm có kỳ hạn';
+    if (c.includes('etf') || c.includes('chứng khoán') || c.includes('chung khoan')) return 'Chứng khoán / ETF';
+    if (c.includes('vàng') || c.includes('vang')) return 'Vàng tích lũy';
+    if (c.includes('quỹ mở') || c.includes('quy mo')) return 'Quỹ mở';
+    return raw || 'Tiết kiệm có kỳ hạn';
+  }
+
+  // Expense mapping
+  if (c.includes('chợ') || c.includes('siêu thị') || c.includes('bách hóa') || c.includes('cho')) {
+    return 'Đi chợ';
+  }
+  if (c.includes('đi lại') || c.includes('di chuyển') || c.includes('xăng') || c.includes('grab') || c.includes('xe')) {
+    return 'Di chuyển';
+  }
+  if (c.includes('hóa đơn') || c.includes('nhà cửa') || c.includes('điện') || c.includes('nước') || c.includes('internet') || c.includes('tiện ích')) {
+    return 'Hóa đơn';
+  }
+  if (c.includes('ăn uống') || c.includes('cà phê') || c.includes('cafe') || c.includes('cf') || c.includes('ăn')) {
+    return 'Ăn uống';
+  }
+  if (c.includes('con cái') || c.includes('học') || c.includes('sữa') || c.includes('bỉm')) {
+    return 'Con cái';
+  }
+  if (c.includes('cá nhân') || c.includes('mua sắm') || c.includes('giải trí')) {
+    return 'Cá nhân';
+  }
+  return raw || 'Cá nhân';
+}
+
 export function botTxToAppTx(
   bt: BotTransaction,
   walletNameById: Map<string, string>
@@ -227,6 +280,10 @@ export function botTxToAppTx(
   const amount =
     type === 'income' || type === 'transfer' ? absAmt : -absAmt;
 
+  const who: 'Chồng' | 'Vợ' = bt.who === 'her' ? 'Vợ' : 'Chồng';
+  const title = String(bt.title || bt.category || 'Giao dịch từ Bot');
+  const category = normalizeBotCategory(bt.category ?? '', type, who, title);
+
   const walletName = walletNameById.get(bt.wallet) ?? bt.wallet;
   const toWalletName = bt.toWallet
     ? walletNameById.get(bt.toWallet) ?? bt.toWallet
@@ -236,15 +293,16 @@ export function botTxToAppTx(
     id: String(bt.id),
     type,
     investDirection: type === 'invest' ? 'in' : undefined,
-    title: String(bt.title || bt.category || 'Giao dịch từ Bot'),
-    category: String(bt.category || (type === 'income' ? 'Thu khác' : 'Khác')),
+    title,
+    category,
     amount,
-    who: bt.who === 'her' ? 'Vợ' : 'Chồng',
+    who,
     wallet: walletName,
     toWallet: type === 'transfer' ? toWalletName : undefined,
     date,
     reimburse: false,
     reimbursed: false,
+    updatedAt: Number(bt.updatedAt) || Date.now(),
   };
 }
 
@@ -284,7 +342,7 @@ export function appTxToBotTx(
     ...(kind === 't' && toWalletId ? { toWallet: toWalletId } : {}),
     kind,
     note: tx.title,
-    updatedAt: fallbackTs,
+    updatedAt: tx.updatedAt ?? fallbackTs,
   };
 }
 

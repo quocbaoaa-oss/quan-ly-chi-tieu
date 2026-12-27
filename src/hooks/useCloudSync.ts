@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { isSupabaseConfigured, getSupabaseClient } from '../lib/supabase';
 import {
   CategoryGroup,
   CategoryItem,
@@ -48,6 +48,7 @@ export function useCloudSync({ data, onReplaceData }: UseCloudSyncOptions) {
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   const fetchHouseholdForUser = useCallback(async (uid: string) => {
+    const supabase = await getSupabaseClient();
     if (!supabase) return null;
     const { data: memberRow, error } = await supabase
       .from('household_members')
@@ -75,6 +76,7 @@ export function useCloudSync({ data, onReplaceData }: UseCloudSyncOptions) {
 
   const pullCloudData = useCallback(
     async (targetHousehold?: HouseholdInfo | null): Promise<CloudActionResult> => {
+      const supabase = await getSupabaseClient();
       if (!supabase) {
         return { ok: false, message: 'Chưa cấu hình biến môi trường Supabase.' };
       }
@@ -182,6 +184,7 @@ export function useCloudSync({ data, onReplaceData }: UseCloudSyncOptions) {
   );
 
   const pushLocalToCloud = useCallback(async (): Promise<CloudActionResult> => {
+    const supabase = await getSupabaseClient();
     if (!supabase || !household || !user) {
       return { ok: false, message: 'Chưa đăng nhập hoặc chưa vào Nhà chung.' };
     }
@@ -291,11 +294,14 @@ export function useCloudSync({ data, onReplaceData }: UseCloudSyncOptions) {
 
   // Khởi tạo phiên đăng nhập & lắng nghe thay đổi auth
   useEffect(() => {
-    if (!supabase) return;
+    if (!isSupabaseConfigured) return;
     let active = true;
+    let unsubscribe: (() => void) | null = null;
 
     const init = async () => {
-      const { data: sessionData } = await supabase!.auth.getSession();
+      const supabase = await getSupabaseClient();
+      if (!supabase || !active) return;
+      const { data: sessionData } = await supabase.auth.getSession();
       const nextUser = sessionData.session?.user ?? null;
       if (!active) return;
       setUser(nextUser);
@@ -305,70 +311,85 @@ export function useCloudSync({ data, onReplaceData }: UseCloudSyncOptions) {
         setHousehold(info);
         if (info) setSyncStatus('connected');
       }
-    };
-    init();
 
-    const { data: listener } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      const nextUser = session?.user ?? null;
-      setUser(nextUser);
-      if (nextUser) {
-        const info = await fetchHouseholdForUser(nextUser.id);
-        setHousehold(info);
-        setSyncStatus(info ? 'connected' : 'idle');
-      } else {
-        setHousehold(null);
-        setSyncStatus('idle');
-      }
-    });
+      const { data: listener } = supabase.auth.onAuthStateChange(async (_event, session) => {
+        const u = session?.user ?? null;
+        setUser(u);
+        if (u) {
+          const info = await fetchHouseholdForUser(u.id);
+          setHousehold(info);
+          setSyncStatus(info ? 'connected' : 'idle');
+        } else {
+          setHousehold(null);
+          setSyncStatus('idle');
+        }
+      });
+      unsubscribe = () => listener.subscription.unsubscribe();
+    };
+    void init();
 
     return () => {
       active = false;
-      listener.subscription.unsubscribe();
+      unsubscribe?.();
     };
   }, [fetchHouseholdForUser]);
 
   // Đăng ký Supabase Realtime khi đã kết nối Nhà chung
   useEffect(() => {
-    if (!supabase || !household) return;
+    if (!isSupabaseConfigured || !household) return;
+    let cleanup: (() => void) | null = null;
+    let cancelled = false;
 
-    const channel = supabase
-      .channel(`household-sync-${household.id}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'transactions', filter: `household_id=eq.${household.id}` },
-        () => {
-          void pullCloudData(household);
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'funds', filter: `household_id=eq.${household.id}` },
-        () => {
-          void pullCloudData(household);
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'categories', filter: `household_id=eq.${household.id}` },
-        () => {
-          void pullCloudData(household);
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'saving_goals', filter: `household_id=eq.${household.id}` },
-        () => {
-          void pullCloudData(household);
-        }
-      )
-      .subscribe();
+    const subscribe = async () => {
+      const supabase = await getSupabaseClient();
+      if (!supabase || cancelled) return;
+
+      const channel = supabase
+        .channel(`household-sync-${household.id}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'transactions', filter: `household_id=eq.${household.id}` },
+          () => {
+            void pullCloudData(household);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'funds', filter: `household_id=eq.${household.id}` },
+          () => {
+            void pullCloudData(household);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'categories', filter: `household_id=eq.${household.id}` },
+          () => {
+            void pullCloudData(household);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'saving_goals', filter: `household_id=eq.${household.id}` },
+          () => {
+            void pullCloudData(household);
+          }
+        )
+        .subscribe();
+
+      cleanup = () => {
+        void supabase.removeChannel(channel);
+      };
+    };
+    void subscribe();
 
     return () => {
-      void supabase!.removeChannel(channel);
+      cancelled = true;
+      cleanup?.();
     };
   }, [household, pullCloudData]);
 
   const signIn = useCallback(async (email: string, password: string): Promise<CloudActionResult> => {
+    const supabase = await getSupabaseClient();
     if (!supabase) return { ok: false, message: 'Chưa cấu hình Supabase.' };
     setLastError(null);
     const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
@@ -380,6 +401,7 @@ export function useCloudSync({ data, onReplaceData }: UseCloudSyncOptions) {
   }, []);
 
   const signUp = useCallback(async (email: string, password: string): Promise<CloudActionResult> => {
+    const supabase = await getSupabaseClient();
     if (!supabase) return { ok: false, message: 'Chưa cấu hình Supabase.' };
     setLastError(null);
     const { error } = await supabase.auth.signUp({ email: email.trim(), password });
@@ -394,6 +416,7 @@ export function useCloudSync({ data, onReplaceData }: UseCloudSyncOptions) {
   }, []);
 
   const signOut = useCallback(async () => {
+    const supabase = await getSupabaseClient();
     if (!supabase) return;
     await supabase.auth.signOut();
     setUser(null);
@@ -404,6 +427,7 @@ export function useCloudSync({ data, onReplaceData }: UseCloudSyncOptions) {
 
   const createHousehold = useCallback(
     async (name: string, role: MemberRole): Promise<CloudActionResult> => {
+      const supabase = await getSupabaseClient();
       if (!supabase) return { ok: false, message: 'Chưa cấu hình Supabase.' };
       setLastError(null);
       const { data: hData, error } = await supabase.rpc('create_household_with_seed', {
@@ -430,6 +454,7 @@ export function useCloudSync({ data, onReplaceData }: UseCloudSyncOptions) {
 
   const joinHousehold = useCallback(
     async (code: string, role: MemberRole): Promise<CloudActionResult> => {
+      const supabase = await getSupabaseClient();
       if (!supabase) return { ok: false, message: 'Chưa cấu hình Supabase.' };
       setLastError(null);
       const { data: hData, error } = await supabase.rpc('join_household_by_code', {

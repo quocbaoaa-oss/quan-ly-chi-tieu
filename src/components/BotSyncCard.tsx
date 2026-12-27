@@ -16,7 +16,12 @@ export interface BotSyncCardProps {
   lastSyncedAt: string | null;
   lastError: string | null;
   syncedCount: number;
-  onConnect: (code: string, pin: string) => Promise<{ ok: boolean; message: string }>;
+  isDemoData?: boolean;
+  onConnect: (
+    code: string,
+    pin: string,
+    replaceDemo?: boolean
+  ) => Promise<{ ok: boolean; message: string }>;
   onDisconnect: () => void;
   onPull: () => Promise<{ ok: boolean; message: string }>;
   onPush: () => Promise<{ ok: boolean; message: string }>;
@@ -30,6 +35,7 @@ export function BotSyncCard({
   lastSyncedAt,
   lastError,
   syncedCount,
+  isDemoData = false,
   onConnect,
   onDisconnect,
   onPull,
@@ -38,12 +44,13 @@ export function BotSyncCard({
 }: BotSyncCardProps) {
   const [familyCode, setFamilyCode] = useState(config.familyCode);
   const [familyPin, setFamilyPin] = useState(config.familyPin);
+  const [replaceDemo, setReplaceDemo] = useState(true);
   const [busy, setBusy] = useState(false);
 
   const handleConnect = async () => {
     if (!familyCode.trim() || !familyPin.trim()) return;
     setBusy(true);
-    const res = await onConnect(familyCode, familyPin);
+    const res = await onConnect(familyCode, familyPin, isDemoData && replaceDemo);
     setBusy(false);
     onToast(res.message);
   };
@@ -116,6 +123,17 @@ export function BotSyncCard({
               />
             </div>
           </div>
+          {isDemoData && (
+            <label className="flex items-center gap-2 p-2.5 rounded-xl bg-white/80 border border-indigo-100 text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={replaceDemo}
+                onChange={(e) => setReplaceDemo(e.target.checked)}
+                className="w-4 h-4 accent-indigo-500 shrink-0"
+              />
+              <span>Tự xóa dữ liệu mẫu &amp; chỉ dùng dữ liệu từ Bot</span>
+            </label>
+          )}
           <button
             type="button"
             disabled={busy}

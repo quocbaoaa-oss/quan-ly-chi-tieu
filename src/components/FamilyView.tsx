@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Download,
+  FilePlus2,
   Plus,
   RotateCcw,
   Upload,
@@ -26,6 +27,7 @@ interface FamilyViewProps {
   onSetFamilyName: (name: string) => void;
   onExportJSON: () => void;
   onImportJSON: (file: File) => Promise<{ ok: boolean; message: string }>;
+  onStartBlank: () => void;
   onResetDemo: () => void;
 }
 
@@ -41,6 +43,7 @@ export function FamilyView({
   onSetFamilyName,
   onExportJSON,
   onImportJSON,
+  onStartBlank,
   onResetDemo,
 }: FamilyViewProps) {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -378,6 +381,19 @@ export function FamilyView({
           >
             <Upload className="w-3.5 h-3.5" />
             Khôi phục JSON
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (window.confirm('Tạo sổ trắng (số dư 0 ₫, xóa toàn bộ giao dịch mẫu hiện tại)?')) {
+                onStartBlank();
+                showToast('Đã tạo sổ trắng (0 ₫) — sẵn sàng nhập liệu thật!');
+              }
+            }}
+            className="col-span-2 py-2.5 px-3 rounded-xl bg-amber-50 text-amber-700 border border-amber-200 font-semibold flex items-center justify-center gap-1.5"
+          >
+            <FilePlus2 className="w-3.5 h-3.5" />
+            Sổ trắng (0 ₫)
           </button>
           <button
             type="button"

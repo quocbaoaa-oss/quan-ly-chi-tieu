@@ -47,6 +47,7 @@ export interface Transaction {
   date: string;
   reimburse: boolean;
   reimbursed?: boolean;
+  updatedAt?: number;
 }
 
 export interface SavingGoal {
@@ -61,6 +62,7 @@ export interface SavingGoal {
 export interface FinanceData {
   familyName: string;
   currentUser: MemberRole;
+  isDemoData?: boolean;
   funds: FundItem[];
   categories: Record<CategoryGroup, CategoryItem[]>;
   transactions: Transaction[];
