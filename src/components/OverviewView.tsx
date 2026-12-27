@@ -184,9 +184,9 @@ export function OverviewView({
 
   const scopeTitle =
     scope === 'shared'
-      ? 'Tổng tồn Quỹ chung'
+      ? 'Tổng tồn Ví chung (Timo)'
       : scope === 'mine'
-        ? `Tồn quỹ Ví riêng (${data.currentUser})`
+        ? `Tồn quỹ Tài khoản (${data.currentUser})`
         : 'Tổng tồn quỹ Gia đình';
 
   const initials = data.familyName
@@ -258,7 +258,7 @@ export function OverviewView({
         {(
           [
             ['all', 'Cả nhà'],
-            ['shared', 'Quỹ chung'],
+            ['shared', 'Ví chung'],
             ['mine', 'Của tôi'],
           ] as [ScopeMode, string][]
         ).map(([k, label]) => (

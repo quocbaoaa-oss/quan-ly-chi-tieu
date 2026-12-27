@@ -33,7 +33,7 @@ export function PlanView({
 
   const [contributingId, setContributingId] = useState<string | null>(null);
   const [contribAmount, setContribAmount] = useState('');
-  const [contribWallet, setContribWallet] = useState(data.funds[0]?.name ?? 'Quỹ chung');
+  const [contribWallet, setContribWallet] = useState(data.funds[0]?.name ?? 'Tài khoản Timo');
 
   const monthExpenses = data.transactions.filter(
     (t) => t.type === 'expense' && isDateInPeriod(t.date, selectedMonth, 'month')
@@ -305,7 +305,7 @@ export function PlanView({
                     type="button"
                     onClick={() => {
                       setContributingId(g.id);
-                      setContribWallet(data.funds[0]?.name ?? 'Quỹ chung');
+                      setContribWallet(data.funds[0]?.name ?? 'Tài khoản Timo');
                     }}
                     className={`font-semibold ${cs.text} hover:underline`}
                   >

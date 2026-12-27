@@ -26,6 +26,8 @@ export interface BotTransaction {
   toWallet?: string;
   kind?: 'e' | 'i' | 't' | string;
   note?: string;
+  refCode?: string;
+  txTime?: string;
   updatedAt?: number;
 }
 
@@ -250,6 +252,54 @@ export function normalizeBotCategory(
   return raw || 'Cá nhân';
 }
 
+export function normalizeTxTitle(str: string): string {
+  return String(str ?? '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Kiểm tra giao dịch trùng lặp 3 tầng (đặc biệt chống trùng khi cả 2 vợ chồng
+ * cùng chụp biến động số dư Tài khoản Timo hoặc chụp lặp 1 dòng MB *9999):
+ * 1. Trùng ID
+ * 2. Trùng (wallet + refCode) — không phân biệt người gửi
+ * 3. Trùng (wallet + date + type + Math.abs(amount)) kèm trùng giờ (HH:mm) hoặc 24 ký tự đầu tiêu đề
+ */
+export function isDuplicateTx(candidate: Transaction, existingList: Transaction[]): boolean {
+  const cWallet = candidate.wallet.trim().toLowerCase();
+  const cRef = (candidate.refCode ?? '').trim().toUpperCase();
+  const cAmt = Math.abs(Math.round(candidate.amount));
+  const cTitle = normalizeTxTitle(candidate.title).slice(0, 24);
+  const cTime = (candidate.txTime ?? '').trim();
+
+  return existingList.some((ex) => {
+    if (ex.id === candidate.id) return true;
+    const eWallet = ex.wallet.trim().toLowerCase();
+    if (eWallet !== cWallet) return false;
+
+    const eRef = (ex.refCode ?? '').trim().toUpperCase();
+    if (cRef && eRef && cRef === eRef) return true;
+
+    const eAmt = Math.abs(Math.round(ex.amount));
+    if (ex.date !== candidate.date || ex.type !== candidate.type || eAmt !== cAmt) {
+      return false;
+    }
+
+    const eTime = (ex.txTime ?? '').trim();
+    if (cTime && eTime && cTime === eTime) return true;
+
+    const eTitle = normalizeTxTitle(ex.title).slice(0, 24);
+    if (cTitle && eTitle && cTitle === eTitle) return true;
+
+    return false;
+  });
+}
+
 export function botTxToAppTx(
   bt: BotTransaction,
   walletNameById: Map<string, string>
@@ -302,6 +352,8 @@ export function botTxToAppTx(
     date,
     reimburse: false,
     reimbursed: false,
+    refCode: bt.refCode ? String(bt.refCode).trim() : undefined,
+    txTime: bt.txTime ? String(bt.txTime).trim() : undefined,
     updatedAt: Number(bt.updatedAt) || Date.now(),
   };
 }
@@ -342,6 +394,8 @@ export function appTxToBotTx(
     ...(kind === 't' && toWalletId ? { toWallet: toWalletId } : {}),
     kind,
     note: tx.title,
+    ...(tx.refCode ? { refCode: tx.refCode } : {}),
+    ...(tx.txTime ? { txTime: tx.txTime } : {}),
     updatedAt: tx.updatedAt ?? fallbackTs,
   };
 }

@@ -200,16 +200,44 @@ export function BotSyncCard({
         </div>
       )}
 
+      {/* Quy tắc phân loại 4 tài khoản khi gửi ảnh biến động số dư */}
+      <div className="pt-2 border-t border-indigo-200/60 space-y-1.5 text-slate-600">
+        <p className="font-semibold text-slate-700">
+          Phân loại tự động khi chụp biến động số dư gửi Bot:
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+          <div className="px-2.5 py-1.5 rounded-xl bg-white/80 border border-emerald-100 flex items-center justify-between gap-2">
+            <span className="font-semibold text-slate-700">Tài khoản Timo</span>
+            <span className="text-emerald-700 font-medium">Ví chung (2 vợ chồng)</span>
+          </div>
+          <div className="px-2.5 py-1.5 rounded-xl bg-white/80 border border-sky-100 flex items-center justify-between gap-2">
+            <span className="font-semibold text-slate-700">MB *9999 (Chồng)</span>
+            <span className="text-sky-700 font-medium">Theo người gửi</span>
+          </div>
+          <div className="px-2.5 py-1.5 rounded-xl bg-white/80 border border-rose-100 flex items-center justify-between gap-2">
+            <span className="font-semibold text-slate-700">MB *9999 (Vợ)</span>
+            <span className="text-rose-700 font-medium">Theo người gửi</span>
+          </div>
+          <div className="px-2.5 py-1.5 rounded-xl bg-white/80 border border-rose-100 flex items-center justify-between gap-2">
+            <span className="font-semibold text-slate-700">Thẻ tín dụng</span>
+            <span className="text-rose-700 font-medium">Tài khoản Vợ</span>
+          </div>
+        </div>
+        <p className="text-slate-500">
+          Chống trùng 3 tầng: theo <strong>mã giao dịch</strong>, <strong>ngày + giờ + số tiền</strong> và <strong>nội dung</strong> (chặn trùng cả khi 2 vợ chồng cùng chụp Timo).
+        </p>
+      </div>
+
       {/* Quick syntax cheat-sheet */}
       <div className="pt-2 border-t border-indigo-200/60 text-slate-600">
         <p className="font-semibold text-slate-700 mb-1">Cú pháp ghi nhanh trên Telegram Bot:</p>
         <div className="flex flex-wrap gap-1.5">
           {[
-            'cf 45k',
-            'đi chợ 250k acb',
-            'lương 30tr',
-            'chuyển 5tr acb sang mb',
-            '📷 Gửi ảnh bill AI',
+            'cf 45k timo',
+            'đi chợ 250k mb',
+            'lương 30tr timo',
+            'chuyển 5tr mb sang timo',
+            '📷 Chụp biến động số dư',
           ].map((cmd) => (
             <span
               key={cmd}

@@ -55,15 +55,18 @@ export function FamilyView({
   const [editingName, setEditingName] = useState(false);
   const [familyNameDraft, setFamilyNameDraft] = useState(data.familyName);
 
-  // Thống kê đóng góp vào Quỹ chung trong tháng đang chọn
+  const sharedFundName =
+    data.funds.find((f) => f.owner === 'shared')?.name ?? 'Tài khoản Timo';
+
+  // Thống kê đóng góp vào Ví chung (Tài khoản Timo) trong tháng đang chọn
   const sharedIncome = (who: MemberRole) =>
     data.transactions
       .filter(
         (t) =>
           isDateInPeriod(t.date, selectedMonth, 'month') &&
           t.who === who &&
-          ((t.type === 'income' && t.wallet === 'Quỹ chung') ||
-            (t.type === 'transfer' && t.toWallet === 'Quỹ chung'))
+          ((t.type === 'income' && t.wallet === sharedFundName) ||
+            (t.type === 'transfer' && t.toWallet === sharedFundName))
       )
       .reduce((s, t) => s + Math.abs(t.amount), 0);
 
@@ -170,7 +173,7 @@ export function FamilyView({
       <div className="p-4 rounded-2xl bg-white border border-slate-100 shadow-sm space-y-3">
         <div className="flex items-center justify-between text-xs text-slate-500">
           <span className="font-medium">
-            Đóng góp Quỹ chung ({getPeriodLabel(selectedMonth, 'month')})
+            Đóng góp {sharedFundName} ({getPeriodLabel(selectedMonth, 'month')})
           </span>
           <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-600 font-semibold">
             {husbandPct}% / {wifePct}%
@@ -202,7 +205,7 @@ export function FamilyView({
         <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <p className="text-sm font-semibold text-slate-800">Hoàn về Ví riêng Vợ</p>
+              <p className="text-sm font-semibold text-slate-800">Hoàn về MB Vợ (*9999)</p>
               <p className="text-xs text-slate-500 mt-0.5">
                 {pendingWife.length
                   ? `${pendingWife.length} khoản: ${pendingWife.map((t) => t.title).join(', ')}`
@@ -222,7 +225,7 @@ export function FamilyView({
               }}
               className="w-full py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white text-xs font-semibold shadow-sm"
             >
-              Xác nhận hoàn {formatPlainVND(sumWife)} từ Quỹ chung
+              Xác nhận hoàn {formatPlainVND(sumWife)} từ {sharedFundName}
             </button>
           )}
         </div>
@@ -231,7 +234,7 @@ export function FamilyView({
         <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <p className="text-sm font-semibold text-slate-800">Hoàn về Ví riêng Chồng</p>
+              <p className="text-sm font-semibold text-slate-800">Hoàn về MB Chồng (*9999)</p>
               <p className="text-xs text-slate-500 mt-0.5">
                 {pendingHusband.length
                   ? `${pendingHusband.length} khoản: ${pendingHusband.map((t) => t.title).join(', ')}`
@@ -251,7 +254,7 @@ export function FamilyView({
               }}
               className="w-full py-2 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-500 text-white text-xs font-semibold shadow-sm"
             >
-              Xác nhận hoàn {formatPlainVND(sumHusband)} từ Quỹ chung
+              Xác nhận hoàn {formatPlainVND(sumHusband)} từ {sharedFundName}
             </button>
           )}
         </div>

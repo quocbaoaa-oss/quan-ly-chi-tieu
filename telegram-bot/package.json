@@ -1,0 +1,13 @@
+{
+  "name": "vidoi-telegram-bot",
+  "version": "2.0.0",
+  "description": "Telegram Bot đọc ảnh biến động số dư (Timo, MB *9999 Chồng/Vợ, Thẻ tín dụng Vợ), chống trùng lặp 3 tầng và đồng bộ 2 chiều E2EE với WebApp Quản lý chi tiêu.",
+  "main": "bot.js",
+  "scripts": {
+    "start": "node bot.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT"
+}

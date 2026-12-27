@@ -10,6 +10,7 @@ import {
   TransactionPayload,
 } from '../types/finance';
 import { createBlankData, createSeedData } from '../data/seed';
+import { isDuplicateTx } from '../lib/vidoiBotSync';
 import { getTodayISO } from '../utils/period';
 
 const STORAGE_KEY = 'qlct_family_pwa_v1';
@@ -141,6 +142,7 @@ export function useFinanceStore() {
         : payload.category;
 
     setData((prev) => {
+      const walletOwner = prev.funds.find((f) => f.name === payload.wallet)?.owner;
       const nextTx: Transaction = {
         id: editingId ?? `tx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         type: payload.type,
@@ -152,7 +154,7 @@ export function useFinanceStore() {
         wallet: payload.wallet,
         toWallet: payload.type === 'transfer' ? payload.toWallet : undefined,
         date: payload.date || getTodayISO(),
-        reimburse: payload.type === 'expense' && payload.wallet !== 'Quỹ chung' && payload.reimburse,
+        reimburse: payload.type === 'expense' && walletOwner !== 'shared' && payload.reimburse,
         reimbursed:
           editingId
             ? prev.transactions.find((t) => t.id === editingId)?.reimbursed
@@ -549,7 +551,9 @@ export function useFinanceStore() {
           if (delSet.has(bt.id)) return;
           const existing = existingMap.get(bt.id);
           if (!existing) {
-            existingMap.set(bt.id, bt);
+            if (!isDuplicateTx(bt, Array.from(existingMap.values()))) {
+              existingMap.set(bt.id, bt);
+            }
           } else {
             const botNewer = (bt.updatedAt ?? 0) > (existing.updatedAt ?? 0);
             const contentChanged =

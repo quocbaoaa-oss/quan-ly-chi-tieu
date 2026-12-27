@@ -41,8 +41,9 @@ export function TransactionModal({
   const [investDirection, setInvestDirection] = useState<InvestDirection>('in');
   const [amountStr, setAmountStr] = useState('0');
   const [category, setCategory] = useState('');
-  const [wallet, setWallet] = useState('Quỹ chung');
-  const [toWallet, setToWallet] = useState('Quỹ dự phòng');
+  const sharedFundName = funds.find((f) => f.owner === 'shared')?.name ?? funds[0]?.name ?? 'Tài khoản Timo';
+  const [wallet, setWallet] = useState(sharedFundName);
+  const [toWallet, setToWallet] = useState(funds.find((f) => f.name !== sharedFundName)?.name ?? 'MB Chồng (*9999)');
   const [who, setWho] = useState<MemberRole>(currentUser);
   const [date, setDate] = useState(getTodayISO());
   const [reimburse, setReimburse] = useState(false);
@@ -72,8 +73,8 @@ export function TransactionModal({
       setInvestDirection('in');
       setAmountStr('0');
       setCategory(activeExp[0]?.name ?? 'Khác');
-      setWallet(funds[0]?.name ?? 'Quỹ chung');
-      setToWallet(funds.find((f) => f.name !== funds[0]?.name)?.name ?? 'Quỹ dự phòng');
+      setWallet(funds[0]?.name ?? 'Tài khoản Timo');
+      setToWallet(funds.find((f) => f.name !== funds[0]?.name)?.name ?? 'MB Chồng (*9999)');
       setWho(currentUser);
       setDate(getTodayISO());
       setReimburse(false);
@@ -114,6 +115,7 @@ export function TransactionModal({
     });
   };
 
+  const isSharedWallet = funds.find((f) => f.name === wallet)?.owner === 'shared';
   const handleSubmit = () => {
     if (!canSave) return;
     onSave(
@@ -127,7 +129,7 @@ export function TransactionModal({
         wallet,
         toWallet: type === 'transfer' ? toWallet : undefined,
         date,
-        reimburse: type === 'expense' && wallet !== 'Quỹ chung' && reimburse,
+        reimburse: type === 'expense' && !isSharedWallet && reimburse,
       },
       editingTx?.id ?? null
     );
@@ -358,9 +360,9 @@ export function TransactionModal({
                   </button>
                 ))}
               </div>
-              {type === 'expense' && wallet !== 'Quỹ chung' && (
+              {type === 'expense' && !isSharedWallet && (
                 <label className="flex items-center justify-between p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 cursor-pointer">
-                  <span className="font-medium">Đánh dấu &ldquo;Chi hộ quỹ chung&rdquo;</span>
+                  <span className="font-medium">Đánh dấu &ldquo;Chi hộ ví chung ({sharedFundName})&rdquo;</span>
                   <input
                     type="checkbox"
                     checked={reimburse}

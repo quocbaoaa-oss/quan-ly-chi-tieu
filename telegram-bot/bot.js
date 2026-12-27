@@ -1,0 +1,839 @@
+/**
+ * Ví Đôi Bot v2.0 — Đọc ảnh biến động số dư, Phân loại 4 tài khoản chuẩn,
+ * Chống ghi chép trùng lặp 3 tầng & Đồng bộ 2 chiều E2EE với WebApp PWA.
+ *
+ * 4 Tài khoản chuẩn:
+ * - timo       : Tài khoản Timo (Ví chung — 2 vợ chồng cùng dùng)
+ * - mb_him     : MB Chồng (*9999)
+ * - mb_her     : MB Vợ (*9999)
+ * - credit_her : Thẻ tín dụng (Vợ)
+ */
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+// Đọc .env (không cần thư viện ngoài)
+const envPath = path.join(__dirname, '.env');
+if (fs.existsSync(envPath)) {
+  try {
+    const content = fs.readFileSync(envPath, 'utf8');
+    content.split(/\r?\n/).forEach((line) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) return;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) return;
+      const key = trimmed.slice(0, eq).trim();
+      let val = trimmed.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (!process.env[key]) process.env[key] = val;
+    });
+  } catch (err) {
+    console.warn('⚠️ Không thể đọc file .env:', err.message);
+  }
+}
+
+const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
+const FAMILY_CODE = (process.env.FAMILY_CODE || 'BO8686').trim().toUpperCase();
+const FAMILY_PIN = (process.env.FAMILY_PIN || '2611').trim();
+const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim();
+const GEMINI_MODEL = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+
+const DEFAULT_WALLETS = [
+  { id: 'timo', name: 'Tài khoản Timo', icon: '💚', balance: 0, owner: 'S', color: '#10B981,#14b8a6' },
+  { id: 'mb_him', name: 'MB Chồng (*9999)', icon: '🏦', balance: 0, owner: 'him', color: '#0EA5E9,#38bdf8' },
+  { id: 'mb_her', name: 'MB Vợ (*9999)', icon: '🏦', balance: 0, owner: 'her', color: '#EC4899,#f9a8d4' },
+  { id: 'credit_her', name: 'Thẻ tín dụng (Vợ)', icon: '💳', balance: 0, owner: 'her', color: '#F43F5E,#fb7185' },
+];
+
+// ============================================================================
+// 1. E2EE & TOPIC (khớp 100% với WebApp src/lib/vidoiBotSync.ts)
+// ============================================================================
+function hashSecretTopic(code, pin) {
+  const str = `BAO_OANH_SECRET_${code.trim().toUpperCase()}_${pin.trim()}_v2`;
+  let h1 = 0xdeadbeef ^ str.length;
+  let h2 = 0x41c6ce57 ^ str.length;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+
+const CLOUD_TOPIC = 'vidoi_bo_priv_' + hashSecretTopic(FAMILY_CODE, FAMILY_PIN);
+
+function getE2EEKey() {
+  return crypto.pbkdf2Sync(FAMILY_PIN, 'ViDoi_E2EE_' + FAMILY_CODE, 100000, 32, 'sha256');
+}
+
+function encryptE2EE(dataObj) {
+  const key = getE2EEKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(Buffer.from(JSON.stringify(dataObj), 'utf8')), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return {
+    _e2ee: 1,
+    code: FAMILY_CODE,
+    iv: iv.toString('base64'),
+    cipher: Buffer.concat([encrypted, authTag]).toString('base64'),
+    ts: Date.now(),
+  };
+}
+
+function decryptE2EE(packet) {
+  if (!packet) return null;
+  if (!packet._e2ee || !packet.cipher || !packet.iv) return packet;
+  try {
+    const key = getE2EEKey();
+    const iv = Buffer.from(packet.iv, 'base64');
+    const full = Buffer.from(packet.cipher, 'base64');
+    if (full.length <= 16) return null;
+    const tag = full.subarray(full.length - 16);
+    const data = full.subarray(0, full.length - 16);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    return JSON.parse(Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+// ============================================================================
+// 2. PHÂN LOẠI 4 TÀI KHOẢN & CHỐNG TRÙNG LẶP 3 TẦNG
+// ============================================================================
+function normalizeText(str) {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Phân loại tự động 4 tài khoản:
+ * - Timo / BVBank -> 'timo' (Ví chung)
+ * - Thẻ tín dụng / Visa / Mastercard / JCB -> 'credit_her' (Vợ)
+ * - MB / MBBank / *9999 -> kiểm tra caption ép vai trò, mặc định theo người gửi Telegram
+ */
+function resolveWalletFromContext({ bankText = '', caption = '', senderRole = 'him' }) {
+  const combined = normalizeText(`${bankText} ${caption}`);
+  const capNorm = normalizeText(caption);
+
+  if (/\b(timo|bvbank|ban viet)\b/.test(combined)) {
+    return 'timo';
+  }
+  if (/\b(the tin dung|tin dung|credit|visa|mastercard|master card|jcb|sao ke)\b/.test(combined)) {
+    return 'credit_her';
+  }
+  if (/\b(mb|mbbank|mb bank|9999)\b/.test(combined)) {
+    if (/\b(vo|oanh|her)\b/.test(capNorm)) return 'mb_her';
+    if (/\b(chong|bao|him)\b/.test(capNorm)) return 'mb_him';
+    return senderRole === 'her' ? 'mb_her' : 'mb_him';
+  }
+
+  // Fallback theo người gửi nếu ảnh không ghi rõ ngân hàng
+  return senderRole === 'her' ? 'mb_her' : 'mb_him';
+}
+
+function getWalletName(wallets, id) {
+  const w = (wallets || DEFAULT_WALLETS).find((item) => item.id === id);
+  return w ? w.name : id;
+}
+
+function formatDateKey(item) {
+  const now = new Date();
+  const y = Number(item.year) || now.getFullYear();
+  const m = String(Number(item.month) || now.getMonth() + 1).padStart(2, '0');
+  const d = String(Number(item.day) || now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Chống trùng lặp 3 tầng (không phân biệt `who` để chặn trùng khi cả 2 vợ chồng cùng chụp Timo):
+ * - Tầng 1: (wallet + refCode)
+ * - Tầng 2: (wallet + date + txTime + kind + amount)
+ * - Tầng 3: (wallet + date + kind + amount + 24 ký tự đầu tiêu đề chuẩn hóa)
+ */
+function findDuplicateTx(candidate, existingList) {
+  const cWallet = String(candidate.wallet || '').trim().toLowerCase();
+  const cRef = String(candidate.refCode || '').trim().toUpperCase();
+  const cDate = formatDateKey(candidate);
+  const cTime = String(candidate.txTime || '').trim();
+  const cKind = String(candidate.kind || 'e');
+  const cAmt = Math.abs(Math.round(Number(candidate.amount) || 0));
+  const cTitle = normalizeText(candidate.title).slice(0, 24);
+
+  return (existingList || []).find((ex) => {
+    const eWallet = String(ex.wallet || '').trim().toLowerCase();
+    if (eWallet !== cWallet) return false;
+
+    const eRef = String(ex.refCode || '').trim().toUpperCase();
+    if (cRef && eRef && cRef === eRef) return true;
+
+    const eDate = formatDateKey(ex);
+    const eKind = String(ex.kind || 'e');
+    const eAmt = Math.abs(Math.round(Number(ex.amount) || 0));
+    if (eDate !== cDate || eKind !== cKind || eAmt !== cAmt) return false;
+
+    const eTime = String(ex.txTime || '').trim();
+    if (cTime && eTime && cTime === eTime) return true;
+
+    const eTitle = normalizeText(ex.title).slice(0, 24);
+    if (cTitle && eTitle && cTitle === eTitle) return true;
+
+    return false;
+  }) || null;
+}
+
+// ============================================================================
+// 3. DATABASE CỤC BỘ & ĐỒNG BỘ 2 CHIỀU
+// ============================================================================
+const DB_FILE = path.join(DATA_DIR, 'database.json');
+let DB = null;
+const pendingBills = new Map(); // msgKey -> bill preview
+
+function ensureWallets(db) {
+  if (!Array.isArray(db.wallets)) db.wallets = [];
+  DEFAULT_WALLETS.forEach((dw) => {
+    if (!db.wallets.some((w) => w.id === dw.id)) {
+      db.wallets.push({ ...dw });
+    }
+  });
+  return db;
+}
+
+function loadDB() {
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (fs.existsSync(DB_FILE)) {
+    try {
+      return ensureWallets(JSON.parse(fs.readFileSync(DB_FILE, 'utf8')));
+    } catch {
+      console.warn('⚠️ Không đọc được database.json, khởi tạo lại.');
+    }
+  }
+  return ensureWallets({
+    users: {
+      him: { name: 'Bảo', color: '#0EA5E9', role: 'Chồng' },
+      her: { name: 'Oanh', color: '#EC4899', role: 'Vợ' },
+    },
+    telegramUsers: {}, // { [telegramUserId]: 'him' | 'her' }
+    wallets: [],
+    deletedTxIds: [],
+    transactions: [],
+    lastCloudSyncSec: 0,
+  });
+}
+
+function saveDB() {
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(DB_FILE, JSON.stringify(DB, null, 2), 'utf8');
+}
+
+function applyBalanceDelta(tx, sign = 1) {
+  const amt = Math.abs(Math.round(Number(tx.amount) || 0)) * sign;
+  if (tx.kind === 't') {
+    const fromW = DB.wallets.find((w) => w.id === tx.wallet);
+    const toW = DB.wallets.find((w) => w.id === tx.toWallet);
+    if (fromW) fromW.balance -= amt;
+    if (toW) toW.balance += amt;
+    return;
+  }
+  const w = DB.wallets.find((item) => item.id === tx.wallet);
+  if (!w) return;
+  w.balance += tx.kind === 'i' ? amt : -amt;
+}
+
+async function broadcastToWebApp() {
+  try {
+    DB.updatedAt = Date.now();
+    const payload = {
+      _v: 2,
+      deviceId: 'telegram_bot_' + Date.now().toString(36),
+      ts: DB.updatedAt,
+      familyCode: FAMILY_CODE,
+      familyPin: FAMILY_PIN,
+      users: DB.users,
+      wallets: DB.wallets,
+      deletedTxIds: (DB.deletedTxIds || []).slice(-200),
+      transactions: (DB.transactions || []).slice(0, 100),
+    };
+    const encrypted = encryptE2EE(payload);
+    const res = await fetch(`https://ntfy.sh/${CLOUD_TOPIC}`, {
+      method: 'POST',
+      headers: { Title: 'ViDoiTelegramSync', Priority: 'default' },
+      body: JSON.stringify(encrypted),
+    });
+    return res.ok;
+  } catch (err) {
+    console.warn('⚠️ Lỗi broadcast ntfy:', err.message);
+    return false;
+  }
+}
+
+async function pullFromWebApp() {
+  try {
+    const since = DB.lastCloudSyncSec > 60 ? String(DB.lastCloudSyncSec - 60) : '24h';
+    const res = await fetch(`https://ntfy.sh/${CLOUD_TOPIC}/json?poll=1&since=${since}`);
+    if (!res.ok) return false;
+    const text = await res.text();
+    let updated = false;
+    for (const line of text.trim().split('\n').filter(Boolean)) {
+      try {
+        const ev = JSON.parse(line);
+        if (!ev || ev.event !== 'message' || !ev.message) continue;
+        let remote = JSON.parse(ev.message);
+        if (remote && remote._e2ee) remote = decryptE2EE(remote);
+        if (!remote || remote._v !== 2 || String(remote.deviceId || '').startsWith('telegram_bot_')) {
+          continue;
+        }
+        if (Array.isArray(remote.deletedTxIds)) {
+          const delSet = new Set([...(DB.deletedTxIds || []), ...remote.deletedTxIds.map(String)]);
+          DB.deletedTxIds = Array.from(delSet).slice(-300);
+          const before = DB.transactions.length;
+          DB.transactions = DB.transactions.filter((t) => !delSet.has(String(t.id)));
+          if (DB.transactions.length !== before) updated = true;
+        }
+        if (Array.isArray(remote.transactions)) {
+          for (const rt of remote.transactions) {
+            if (!rt || !rt.id) continue;
+            const idStr = String(rt.id);
+            if ((DB.deletedTxIds || []).includes(idStr)) continue;
+            const idx = DB.transactions.findIndex((t) => String(t.id) === idStr);
+            if (idx === -1 && !findDuplicateTx(rt, DB.transactions)) {
+              DB.transactions.unshift(rt);
+              updated = true;
+            } else if (idx !== -1 && (rt.updatedAt || 0) > (DB.transactions[idx].updatedAt || 0)) {
+              DB.transactions[idx] = { ...DB.transactions[idx], ...rt };
+              updated = true;
+            }
+          }
+        }
+        if (Array.isArray(remote.wallets)) {
+          remote.wallets.forEach((rw) => {
+            const lw = DB.wallets.find((w) => w.id === rw.id);
+            if (lw && (rw.balanceUpdatedAt || 0) > (lw.balanceUpdatedAt || 0)) {
+              lw.balance = Number(rw.balance || 0);
+              lw.balanceUpdatedAt = rw.balanceUpdatedAt;
+              updated = true;
+            }
+          });
+        }
+      } catch {
+        // Ignore bad event
+      }
+    }
+    DB.lastCloudSyncSec = Math.floor(Date.now() / 1000);
+    if (updated) saveDB();
+    return updated;
+  } catch {
+    return false;
+  }
+}
+
+// ============================================================================
+// 4. PHÂN TÍCH TIN NHẮN & ẢNH BIẾN ĐỘNG SỐ DƯ (GEMINI VISION)
+// ============================================================================
+function parseAmountVN(text) {
+  const s = String(text || '').toLowerCase().replace(/,/g, '.');
+  const mTr = s.match(/(\d+(?:\.\d+)?)\s*(?:tr|triệu|trieu)(?:\s*(\d+))?/);
+  if (mTr) {
+    const base = parseFloat(mTr[1]) * 1_000_000;
+    const sub = mTr[2] ? parseFloat('0.' + mTr[2]) * 1_000_000 : 0;
+    return Math.round(base + sub);
+  }
+  const mK = s.match(/(\d+(?:\.\d+)?)\s*(?:k|nghin|nghìn)/);
+  if (mK) return Math.round(parseFloat(mK[1]) * 1_000);
+
+  const mRaw = s.match(/\b(\d{1,3}(?:[.\s]\d{3})+|\d{4,})\b/);
+  if (mRaw) return parseInt(mRaw[1].replace(/[.\s]/g, ''), 10);
+  return 0;
+}
+
+function guessCategory(title, kind) {
+  const t = normalizeText(title);
+  if (kind === 't') return 'Chuyển quỹ';
+  if (kind === 'i') {
+    if (/thuong|bonus/.test(t)) return 'Thưởng';
+    if (/lai|co tuc/.test(t)) return 'Thu nhập thụ động';
+    return 'Lương';
+  }
+  if (/cho|sieu thi|bach hoa|winmart|coop|big c/.test(t)) return 'Đi chợ';
+  if (/dien|nuoc|internet|wifi|tien nha|hoa don|evn/.test(t)) return 'Hóa đơn';
+  if (/xang|grab|be |taxi|gui xe|di lai/.test(t)) return 'Di chuyển';
+  if (/con|sua|bim|hoc phi|truong/.test(t)) return 'Con cái';
+  if (/tiet kiem|etf|chung khoan|vang|dau tu/.test(t)) return 'Tiết kiệm có kỳ hạn';
+  if (/an |cf|cafe|ca phe|tra sua|quan|com|pho|bun/.test(t)) return 'Ăn uống';
+  return 'Cá nhân';
+}
+
+function parseQuickText(text, senderRole) {
+  const raw = text.trim();
+  const norm = normalizeText(raw);
+  const amt = parseAmountVN(raw);
+  if (!amt) return null;
+
+  // Chuyển tiền: "chuyển 5tr mb sang timo"
+  if (/^(chuyen|ck)\s/.test(norm)) {
+    const parts = norm.split(/\s+(?:sang|qua|den|->|to)\s+/);
+    const fromW = resolveWalletFromContext({ caption: parts[0] || '', senderRole });
+    const toW = resolveWalletFromContext({ caption: parts[1] || 'timo', senderRole });
+    if (fromW !== toW) {
+      return {
+        kind: 't',
+        amount: amt,
+        title: `Chuyển ${getWalletName(DB.wallets, fromW)} → ${getWalletName(DB.wallets, toW)}`,
+        category: 'Chuyển quỹ',
+        wallet: fromW,
+        toWallet: toW,
+        who: senderRole,
+      };
+    }
+  }
+
+  const isIncome = /^(thu|luong|nhan tien|cong)\b/.test(norm);
+  const kind = isIncome ? 'i' : 'e';
+  const wallet = resolveWalletFromContext({ caption: raw, senderRole });
+  return {
+    kind,
+    amount: amt,
+    title: raw.replace(/\d+(?:[.,]\d+)?\s*(?:tr|triệu|trieu|k|nghin|nghìn)?/gi, '').trim() || guessCategory(raw, kind),
+    category: guessCategory(raw, kind),
+    wallet,
+    who: senderRole,
+  };
+}
+
+async function analyzeBankScreenshot(imageBase64, mimeType, caption, senderRole) {
+  if (!GEMINI_API_KEY) {
+    throw new Error('Chưa cấu hình GEMINI_API_KEY trong file .env');
+  }
+  const now = new Date();
+  const prompt = `Bạn là trợ lý kế toán gia đình. Hãy đọc ảnh chụp màn hình BIẾN ĐỘNG SỐ DƯ hoặc HÓA ĐƠN ngân hàng Việt Nam (MB Bank, Timo/BVBank, Thẻ tín dụng).
+Trả về ĐÚNG JSON thuần (không markdown), theo schema sau:
+{
+  "bank": "TIMO | MB | CREDIT | UNKNOWN",
+  "accountTail": "9999 hoặc chuỗi rỗng",
+  "items": [
+    {
+      "kind": "e hoặc i (e = trừ tiền/chi tiêu, i = cộng tiền/thu nhập)",
+      "amount": 150000,
+      "title": "Mô tả ngắn gọn nơi chi/người gửi",
+      "category": "Ăn uống | Đi chợ | Hóa đơn | Di chuyển | Con cái | Cá nhân | Lương | Thưởng | Tiết kiệm có kỳ hạn",
+      "day": ${now.getDate()},
+      "month": ${now.getMonth() + 1},
+      "year": ${now.getFullYear()},
+      "txTime": "HH:mm nếu có trong ảnh, ngược lại chuỗi rỗng",
+      "refCode": "Mã giao dịch/FT/Trace nếu có trong ảnh, ngược lại chuỗi rỗng"
+    }
+  ]
+}
+Chú ý: đọc ĐẦY ĐỦ tất cả giao dịch hiển thị trên ảnh, bỏ qua dòng số dư đầu/cuối.`;
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [
+        {
+          parts: [
+            { text: prompt },
+            { inline_data: { mime_type: mimeType || 'image/jpeg', data: imageBase64 } },
+          ],
+        },
+      ],
+      generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+    }),
+  });
+  if (!res.ok) throw new Error(`Gemini API HTTP ${res.status}`);
+  const json = await res.json();
+  const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+  const parsed = JSON.parse(rawText);
+
+  const bankInfo = `${parsed.bank || ''} ${parsed.accountTail || ''}`;
+  const wallet = resolveWalletFromContext({ bankText: bankInfo, caption, senderRole });
+
+  const items = Array.isArray(parsed.items)
+    ? parsed.items
+        .map((it) => ({
+          kind: it.kind === 'i' ? 'i' : 'e',
+          amount: Math.abs(Math.round(Number(it.amount) || 0)),
+          title: String(it.title || it.category || 'Giao dịch ngân hàng').trim(),
+          category: String(it.category || guessCategory(it.title, it.kind)).trim(),
+          day: Number(it.day) || now.getDate(),
+          month: Number(it.month) || now.getMonth() + 1,
+          year: Number(it.year) || now.getFullYear(),
+          txTime: String(it.txTime || '').trim(),
+          refCode: String(it.refCode || '').trim(),
+          wallet,
+          who: senderRole,
+        }))
+        .filter((it) => it.amount > 0)
+    : [];
+
+  return { bank: parsed.bank || 'UNKNOWN', accountTail: parsed.accountTail || '', wallet, items };
+}
+
+// ============================================================================
+// 5. TELEGRAM API & XỬ LÝ TIN NHẮN
+// ============================================================================
+function formatVND(n) {
+  return Math.abs(Math.round(Number(n) || 0)).toLocaleString('vi-VN') + ' ₫';
+}
+
+async function tg(method, body) {
+  const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return res.json();
+}
+
+function getRole(userId) {
+  return DB.telegramUsers[String(userId)] || 'him';
+}
+
+function buildPreviewText(bill) {
+  const wName = getWalletName(DB.wallets, bill.wallet);
+  const lines = [
+    `🧾 <b>Phát hiện biến động số dư</b>`,
+    `• Tài khoản phân loại: <b>${wName}</b>`,
+    `• Người gửi: <b>${bill.who === 'her' ? 'Vợ (Oanh)' : 'Chồng (Bảo)'}</b>`,
+    `• Giao dịch mới hợp lệ: <b>${bill.validItems.length}</b>`,
+  ];
+  if (bill.duplicates.length > 0) {
+    lines.push(`• 🛡 Đã tự bỏ qua trùng lặp: <b>${bill.duplicates.length}</b>`);
+  }
+  lines.push('');
+  bill.validItems.forEach((it, idx) => {
+    const sign = it.kind === 'i' ? '+' : '-';
+    const meta = [it.txTime, it.refCode ? `Mã ${it.refCode}` : ''].filter(Boolean).join(' · ');
+    lines.push(
+      `${idx + 1}. ${sign}${formatVND(it.amount)} — <b>${it.title}</b> (${it.category})${meta ? `\n    <i>${meta}</i>` : ''}`
+    );
+  });
+  return lines.join('\n');
+}
+
+function buildPreviewKeyboard(billKey, curWallet) {
+  const walletButtons = DEFAULT_WALLETS.map((w) => ({
+    text: (w.id === curWallet ? '✓ ' : '') + w.name.replace(' (*9999)', ''),
+    callback_data: `sw:${billKey}:${w.id}`,
+  }));
+  return {
+    inline_keyboard: [
+      [
+        { text: '✅ Xác nhận lưu', callback_data: `ok:${billKey}` },
+        { text: '🗑 Hủy', callback_data: `no:${billKey}` },
+      ],
+      walletButtons.slice(0, 2),
+      walletButtons.slice(2, 4),
+    ],
+  };
+}
+
+async function handleUpdate(update) {
+  if (update.callback_query) {
+    const cq = update.callback_query;
+    const data = String(cq.data || '');
+    const chatId = cq.message?.chat?.id;
+    const msgId = cq.message?.message_id;
+
+    if (data.startsWith('no:')) {
+      pendingBills.delete(data.slice(3));
+      await tg('answerCallbackQuery', { callback_query_id: cq.id, text: 'Đã hủy.' });
+      await tg('editMessageText', { chat_id: chatId, message_id: msgId, text: '🗑 Đã hủy bản nháp biến động số dư.' });
+      return;
+    }
+
+    if (data.startsWith('sw:')) {
+      const [, billKey, nextWallet] = data.split(':');
+      const bill = pendingBills.get(billKey);
+      if (!bill) {
+        await tg('answerCallbackQuery', { callback_query_id: cq.id, text: 'Bản nháp đã hết hạn.' });
+        return;
+      }
+      bill.wallet = nextWallet;
+      // Kiểm tra lại trùng lặp với tài khoản mới chọn
+      const all = [...bill.validItems, ...bill.duplicates].map((it) => ({ ...it, wallet: nextWallet }));
+      const validItems = [];
+      const duplicates = [];
+      for (const it of all) {
+        if (findDuplicateTx(it, DB.transactions) || findDuplicateTx(it, validItems)) {
+          duplicates.push(it);
+        } else {
+          validItems.push(it);
+        }
+      }
+      bill.validItems = validItems;
+      bill.duplicates = duplicates;
+      await tg('answerCallbackQuery', { callback_query_id: cq.id, text: `Đã chuyển sang ${getWalletName(DB.wallets, nextWallet)}` });
+      await tg('editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: buildPreviewText(bill),
+        parse_mode: 'HTML',
+        reply_markup: buildPreviewKeyboard(billKey, bill.wallet),
+      });
+      return;
+    }
+
+    if (data.startsWith('ok:')) {
+      const billKey = data.slice(3);
+      const bill = pendingBills.get(billKey);
+      if (!bill) {
+        await tg('answerCallbackQuery', { callback_query_id: cq.id, text: 'Bản nháp đã được xử lý hoặc hết hạn.' });
+        return;
+      }
+      pendingBills.delete(billKey);
+      await pullFromWebApp();
+      const baseTs = Date.now();
+      const saved = [];
+      let skipped = bill.duplicates.length;
+
+      for (let i = 0; i < bill.validItems.length; i++) {
+        const it = { ...bill.validItems[i], wallet: bill.wallet };
+        if (findDuplicateTx(it, DB.transactions)) {
+          skipped++;
+          continue;
+        }
+        const tx = {
+          id: baseTs + i,
+          ...it,
+          shared: it.wallet === 'timo',
+          updatedAt: baseTs + i,
+        };
+        applyBalanceDelta(tx, 1);
+        DB.transactions.unshift(tx);
+        saved.push(tx);
+      }
+
+      if (saved.length > 0) {
+        saveDB();
+        await broadcastToWebApp();
+      }
+
+      await tg('answerCallbackQuery', { callback_query_id: cq.id, text: `Đã lưu ${saved.length} giao dịch!` });
+      await tg('editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text:
+          `✅ <b>Đã ghi sổ ${saved.length} giao dịch</b> vào <b>${getWalletName(DB.wallets, bill.wallet)}</b>` +
+          (skipped > 0 ? `\n🛡 Đã bỏ qua <b>${skipped}</b> giao dịch trùng lặp.` : '') +
+          `\n☁️ Đã đồng bộ E2EE sang WebApp.`,
+        parse_mode: 'HTML',
+      });
+      return;
+    }
+    return;
+  }
+
+  const msg = update.message;
+  if (!msg) return;
+  const chatId = msg.chat.id;
+  const userId = msg.from?.id;
+  const senderRole = getRole(userId);
+  const text = (msg.text || '').trim();
+
+  // Commands
+  if (text.startsWith('/start') || text.startsWith('/help')) {
+    return tg('sendMessage', {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text:
+        `<b>🤖 Bot Ví Đôi v2.0 — Phân loại 4 tài khoản</b>\n\n` +
+        `1. Chọn vai trò Telegram của bạn:\n` +
+        `   • <code>/role chong</code> (Bảo — MB *9999 Chồng)\n` +
+        `   • <code>/role vo</code> (Oanh — MB *9999 Vợ &amp; Thẻ tín dụng)\n\n` +
+        `2. <b>Gửi ảnh chụp biến động số dư</b> (Timo, MB *9999, Thẻ tín dụng) — Bot tự nhận diện, phân loại &amp; chống trùng 3 tầng!\n\n` +
+        `3. <b>Ghi nhanh bằng tin nhắn:</b>\n` +
+        `   • <code>cf 45k timo</code>\n` +
+        `   • <code>đi chợ 250k mb</code>\n` +
+        `   • <code>lương 30tr timo</code>\n` +
+        `   • <code>chuyển 5tr mb sang timo</code>\n\n` +
+        `Lệnh khác: <code>/vi</code> · <code>/backup</code>`,
+    });
+  }
+
+  if (text.startsWith('/role')) {
+    const arg = normalizeText(text.replace('/role', ''));
+    const role = /(vo|her|oanh)/.test(arg) ? 'her' : 'him';
+    DB.telegramUsers[String(userId)] = role;
+    saveDB();
+    return tg('sendMessage', {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text: `✅ Đã đặt vai trò của bạn là: <b>${role === 'her' ? 'Vợ (Oanh)' : 'Chồng (Bảo)'}</b>`,
+    });
+  }
+
+  if (text.startsWith('/vi') || text.startsWith('/sodu')) {
+    await pullFromWebApp();
+    const total = DB.wallets.reduce((s, w) => s + (w.balance || 0), 0);
+    const lines = DB.wallets.map((w) => `${w.icon} <b>${w.name}:</b> ${(w.balance || 0).toLocaleString('vi-VN')} ₫`);
+    return tg('sendMessage', {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text: `💰 <b>Số dư 4 tài khoản</b>\n\n${lines.join('\n')}\n\n<b>Tổng cộng:</b> ${total.toLocaleString('vi-VN')} ₫`,
+    });
+  }
+
+  if (text.startsWith('/backup')) {
+    const buf = Buffer.from(JSON.stringify(DB, null, 2), 'utf8');
+    const fd = new FormData();
+    fd.append('chat_id', String(chatId));
+    fd.append('caption', `Sao lưu Ví Đôi (${DB.transactions.length} giao dịch)`);
+    fd.append('document', new Blob([buf], { type: 'application/json' }), `vidoi_backup_${new Date().toISOString().slice(0, 10)}.json`);
+    await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendDocument`, { method: 'POST', body: fd });
+    return;
+  }
+
+  // Ảnh chụp biến động số dư
+  if (Array.isArray(msg.photo) && msg.photo.length > 0) {
+    await pullFromWebApp();
+    const best = msg.photo[msg.photo.length - 1];
+    const fileInfo = await tg('getFile', { file_id: best.file_id });
+    if (!fileInfo.ok) {
+      return tg('sendMessage', { chat_id: chatId, text: '❌ Không tải được ảnh từ Telegram.' });
+    }
+    const imgRes = await fetch(`https://api.telegram.org/file/bot${BOT_TOKEN}/${fileInfo.result.file_path}`);
+    const base64 = Buffer.from(await imgRes.arrayBuffer()).toString('base64');
+
+    try {
+      const result = await analyzeBankScreenshot(base64, 'image/jpeg', msg.caption || '', senderRole);
+      if (result.items.length === 0) {
+        return tg('sendMessage', { chat_id: chatId, text: '⚠️ Không tìm thấy giao dịch nào rõ ràng trong ảnh.' });
+      }
+      const validItems = [];
+      const duplicates = [];
+      for (const it of result.items) {
+        if (findDuplicateTx(it, DB.transactions) || findDuplicateTx(it, validItems)) {
+          duplicates.push(it);
+        } else {
+          validItems.push(it);
+        }
+      }
+
+      if (validItems.length === 0) {
+        return tg('sendMessage', {
+          chat_id: chatId,
+          parse_mode: 'HTML',
+          text: `🛡 <b>Tất cả ${duplicates.length} giao dịch trong ảnh đều đã có trong sổ (${getWalletName(DB.wallets, result.wallet)}).</b>\nKhông ghi lại để tránh trùng lặp!`,
+        });
+      }
+
+      const billKey = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      const bill = {
+        wallet: result.wallet,
+        who: senderRole,
+        validItems,
+        duplicates,
+      };
+      pendingBills.set(billKey, bill);
+
+      return tg('sendMessage', {
+        chat_id: chatId,
+        parse_mode: 'HTML',
+        text: buildPreviewText(bill),
+        reply_markup: buildPreviewKeyboard(billKey, bill.wallet),
+      });
+    } catch (err) {
+      return tg('sendMessage', { chat_id: chatId, text: `❌ Lỗi đọc ảnh AI: ${err.message}` });
+    }
+  }
+
+  // Ghi nhanh bằng tin nhắn text
+  if (text && !text.startsWith('/')) {
+    const parsed = parseQuickText(text, senderRole);
+    if (!parsed) return;
+    await pullFromWebApp();
+    const now = new Date();
+    const curTs = Date.now();
+    const tx = {
+      id: curTs,
+      day: now.getDate(),
+      month: now.getMonth() + 1,
+      year: now.getFullYear(),
+      txTime: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+      ...parsed,
+      shared: parsed.wallet === 'timo',
+      updatedAt: curTs,
+    };
+    if (findDuplicateTx(tx, DB.transactions)) {
+      return tg('sendMessage', {
+        chat_id: chatId,
+        parse_mode: 'HTML',
+        text: `🛡 Giao dịch <b>${tx.title} (${formatVND(tx.amount)})</b> đã trùng trong sổ — bỏ qua!`,
+      });
+    }
+    applyBalanceDelta(tx, 1);
+    DB.transactions.unshift(tx);
+    saveDB();
+    await broadcastToWebApp();
+    return tg('sendMessage', {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text:
+        `✅ <b>${tx.kind === 'i' ? '+' : tx.kind === 't' ? '🔄 ' : '-'}${formatVND(tx.amount)}</b> — ${tx.title}\n` +
+        `• Tài khoản: <b>${getWalletName(DB.wallets, tx.wallet)}</b>${tx.toWallet ? ` → <b>${getWalletName(DB.wallets, tx.toWallet)}</b>` : ''}\n` +
+        `• Danh mục: ${tx.category} · ${tx.who === 'her' ? 'Vợ' : 'Chồng'}`,
+    });
+  }
+}
+
+async function main() {
+  if (!BOT_TOKEN) {
+    console.error('❌ Thiếu TELEGRAM_BOT_TOKEN trong .env');
+    process.exit(1);
+  }
+  DB = loadDB();
+  saveDB();
+  console.log(`🤖 Ví Đôi Bot v2.0 đã khởi động | Family: ${FAMILY_CODE} | Topic: ${CLOUD_TOPIC}`);
+
+  let offset = 0;
+  setInterval(() => {
+    void pullFromWebApp();
+  }, 30000);
+
+  while (true) {
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/getUpdates?offset=${offset + 1}&timeout=30`);
+      const data = await res.json();
+      if (data.ok && Array.isArray(data.result)) {
+        for (const u of data.result) {
+          offset = Math.max(offset, u.update_id);
+          await handleUpdate(u);
+        }
+      }
+    } catch (err) {
+      console.warn('Polling error:', err.message);
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  }
+}
+
+// Export helpers để kiểm thử tự động
+module.exports = {
+  DEFAULT_WALLETS,
+  hashSecretTopic,
+  resolveWalletFromContext,
+  findDuplicateTx,
+  normalizeText,
+  encryptE2EE,
+  decryptE2EE,
+};
+
+if (require.main === module) {
+  void main();
+}

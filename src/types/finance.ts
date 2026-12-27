@@ -47,6 +47,8 @@ export interface Transaction {
   date: string;
   reimburse: boolean;
   reimbursed?: boolean;
+  refCode?: string;
+  txTime?: string;
   updatedAt?: number;
 }
 
