@@ -11,7 +11,6 @@ import {
   AppTab,
   CategoryGroup,
   PeriodMode,
-  ScopeMode,
   Transaction,
 } from './types/finance';
 import { useFinanceStore } from './store/useFinanceStore';
@@ -67,7 +66,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store.localMutationVersion]);
   const [tab, setTab] = useState<AppTab>('overview');
-  const [scope, setScope] = useState<ScopeMode>('all');
+  const [selectedAccountId, setSelectedAccountId] = useState<string>('all');
   const [periodMode, setPeriodMode] = useState<PeriodMode>('month');
   const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentYearMonth);
   const [hideBalance, setHideBalance] = useState(false);
@@ -217,7 +216,7 @@ export default function App() {
           {tab === 'overview' && (
             <OverviewView
               data={store.data}
-              scope={scope}
+              selectedAccountId={selectedAccountId}
               periodMode={periodMode}
               selectedMonth={selectedMonth}
               hideBalance={hideBalance}
@@ -229,7 +228,7 @@ export default function App() {
                 }
                 void bot.pullFromBot('24h').then((r) => showGlobalToast(r.message));
               }}
-              onScopeChange={setScope}
+              onSelectAccount={setSelectedAccountId}
               onShiftPeriod={handleShiftPeriod}
               onPeriodModeChange={setPeriodMode}
               onToggleHideBalance={() => setHideBalance((v) => !v)}

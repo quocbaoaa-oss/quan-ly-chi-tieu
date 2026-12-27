@@ -137,6 +137,26 @@ export function filterScopedTransactions(
   });
 }
 
+/**
+ * Lọc giao dịch theo đúng tài khoản đang chọn (hoặc 'all' để xem toàn bộ gia đình).
+ */
+export function filterTransactionsByAccount(
+  transactions: Transaction[],
+  funds: FundItem[],
+  accountId: string
+): Transaction[] {
+  if (!accountId || accountId === 'all') return transactions;
+  const fund = funds.find((f) => f.id === accountId);
+  if (!fund) return transactions;
+
+  return transactions.filter((t) => {
+    if (t.type === 'transfer') {
+      return t.wallet === fund.name || t.toWallet === fund.name;
+    }
+    return t.wallet === fund.name;
+  });
+}
+
 export interface PeriodSummary {
   incomeTx: Transaction[];
   expenseTx: Transaction[];

@@ -5,7 +5,6 @@ import {
   FinanceData,
   MemberRole,
   PeriodMode,
-  ScopeMode,
   Transaction,
 } from '../types/finance';
 import {
@@ -22,20 +21,20 @@ import {
 } from '../utils/period';
 import {
   computePeriodSummary,
-  filterScopedTransactions,
+  filterTransactionsByAccount,
 } from '../utils/calculations';
 import { PeriodBar } from './PeriodBar';
 import { TransactionRow } from './TransactionRow';
 
 interface OverviewViewProps {
   data: FinanceData;
-  scope: ScopeMode;
+  selectedAccountId: string;
   periodMode: PeriodMode;
   selectedMonth: string;
   hideBalance: boolean;
   botStatus?: 'disconnected' | 'syncing' | 'connected' | 'error';
   onQuickSyncBot?: () => void;
-  onScopeChange: (scope: ScopeMode) => void;
+  onSelectAccount: (accountId: string) => void;
   onShiftPeriod: (delta: number) => void;
   onPeriodModeChange: (mode: PeriodMode) => void;
   onToggleHideBalance: () => void;
@@ -46,13 +45,13 @@ interface OverviewViewProps {
 
 export function OverviewView({
   data,
-  scope,
+  selectedAccountId,
   periodMode,
   selectedMonth,
   hideBalance,
   botStatus = 'disconnected',
   onQuickSyncBot,
-  onScopeChange,
+  onSelectAccount,
   onShiftPeriod,
   onPeriodModeChange,
   onToggleHideBalance,
@@ -65,21 +64,19 @@ export function OverviewView({
 
   useEffect(() => {
     setSelectedCategory(null);
-  }, [scope, selectedMonth, periodMode]);
+  }, [selectedAccountId, selectedMonth, periodMode]);
 
-  const mineOwner = data.currentUser === 'Vợ' ? 'wife' : 'husband';
-  const visibleFunds = data.funds.filter((f) => {
-    if (scope === 'shared') return f.owner === 'shared';
-    if (scope === 'mine') return f.owner === mineOwner;
-    return true;
-  });
+  const selectedFund =
+    selectedAccountId === 'all'
+      ? null
+      : data.funds.find((f) => f.id === selectedAccountId) ?? null;
+  const visibleFunds = selectedFund ? [selectedFund] : data.funds;
   const totalFundBalance = visibleFunds.reduce((sum, f) => sum + f.balance, 0);
 
-  const scopedAll = filterScopedTransactions(
+  const scopedAll = filterTransactionsByAccount(
     data.transactions,
     data.funds,
-    scope,
-    data.currentUser
+    selectedAccountId
   );
 
   const periodTx = scopedAll
@@ -201,12 +198,15 @@ export function OverviewView({
     );
   };
 
-  const scopeTitle =
-    scope === 'shared'
-      ? 'Tổng tồn Ví chung (Timo)'
-      : scope === 'mine'
-        ? `Tồn quỹ Tài khoản (${data.currentUser})`
-        : 'Tổng tồn quỹ Gia đình';
+  const getOwnerLabel = (owner: 'shared' | 'husband' | 'wife') =>
+    owner === 'shared' ? 'Ví chung' : owner === 'wife' ? 'Tài khoản Vợ' : 'Tài khoản Chồng';
+
+  const getOwnerDot = (owner: 'shared' | 'husband' | 'wife') =>
+    owner === 'shared' ? 'bg-emerald-500' : owner === 'wife' ? 'bg-rose-400' : 'bg-sky-500';
+
+  const scopeTitle = selectedFund
+    ? `${selectedFund.name} · ${getOwnerLabel(selectedFund.owner)}`
+    : 'Tất cả tài khoản Gia đình';
 
   const initials = data.familyName
     .split(/\s+/)
@@ -294,40 +294,54 @@ export function OverviewView({
         onModeChange={onPeriodModeChange}
       />
 
-      {/* Scope Switcher */}
-      <div className="grid grid-cols-3 p-1 rounded-2xl bg-slate-200/70 text-xs">
-        {(
-          [
-            ['all', 'Cả nhà'],
-            ['shared', 'Ví chung'],
-            ['mine', 'Của tôi'],
-          ] as [ScopeMode, string][]
-        ).map(([k, label]) => (
-          <button
-            key={k}
-            type="button"
-            onClick={() => onScopeChange(k)}
-            className={`py-1.5 rounded-xl transition-all ${
-              scope === k
-                ? 'bg-white text-emerald-600 font-semibold shadow-sm'
-                : 'text-slate-500 hover:text-slate-700'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
+      {/* Account Filter List (replaces Cả nhà / Ví chung / Của tôi) */}
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 text-xs">
+        <button
+          type="button"
+          onClick={() => onSelectAccount('all')}
+          className={`px-3 py-2 rounded-xl whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 border ${
+            !selectedFund
+              ? 'bg-emerald-500 text-white border-emerald-500 font-semibold shadow-sm'
+              : 'bg-white text-slate-600 border-slate-200 hover:border-emerald-300'
+          }`}
+        >
+          Tất cả ({data.funds.length})
+        </button>
+        {data.funds.map((f) => {
+          const active = selectedFund?.id === f.id;
+          return (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => onSelectAccount(active ? 'all' : f.id)}
+              className={`px-3 py-2 rounded-xl whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 border ${
+                active
+                  ? 'bg-white text-slate-900 border-emerald-500 ring-1 ring-emerald-500/40 font-semibold shadow-sm'
+                  : 'bg-white text-slate-600 border-slate-200 hover:border-emerald-300'
+              }`}
+            >
+              <span className={`w-2 h-2 rounded-full shrink-0 ${getOwnerDot(f.owner)}`} />
+              <span>{f.name}</span>
+              {f.owner === 'shared' && (
+                <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium">
+                  Chung
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {/* 1. Hero Card: Tổng hợp tồn quỹ */}
       <div className="p-5 rounded-3xl bg-gradient-to-br from-emerald-500 via-teal-500 to-cyan-500 text-white shadow-lg shadow-emerald-500/20 space-y-3">
         <div className="flex items-start justify-between gap-2">
-          <div>
+          <div className="min-w-0">
             <p className="text-xs text-emerald-50/90 font-medium uppercase tracking-wider">
               Tổng hợp tồn quỹ
             </p>
-            <p className="text-xs text-emerald-50/80 mt-0.5">{scopeTitle}</p>
+            <p className="text-xs text-emerald-50/85 mt-0.5 truncate">{scopeTitle}</p>
           </div>
-          <span className="px-2.5 py-0.5 rounded-full bg-white/20 text-xs font-medium">
+          <span className="px-2.5 py-0.5 rounded-full bg-white/20 text-xs font-medium shrink-0">
             {totalFundBalance >= 0 ? 'An toàn' : 'Âm quỹ'}
           </span>
         </div>
@@ -341,14 +355,33 @@ export function OverviewView({
           </span>
         </div>
         <div className="pt-3 border-t border-white/20 grid grid-cols-2 sm:grid-cols-4 gap-2">
-          {visibleFunds.map((f) => (
-            <div key={f.id} className="px-3 py-2 rounded-xl bg-white/15 backdrop-blur-sm">
-              <div className="text-xs text-emerald-50/90 truncate">{f.name}</div>
-              <div className="text-xs font-semibold tabular-nums mt-0.5">
-                {formatPlainVND(f.balance, hideBalance)}
-              </div>
-            </div>
-          ))}
+          {data.funds.map((f) => {
+            const active = selectedFund?.id === f.id;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => onSelectAccount(active ? 'all' : f.id)}
+                className={`px-3 py-2 rounded-xl text-left backdrop-blur-sm transition-all ${
+                  active
+                    ? 'bg-white text-slate-900 shadow-sm ring-2 ring-white/80'
+                    : 'bg-white/15 hover:bg-white/25 text-white'
+                }`}
+              >
+                <div
+                  className={`flex items-center gap-1 text-xs truncate ${
+                    active ? 'text-slate-600 font-medium' : 'text-emerald-50/90'
+                  }`}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${getOwnerDot(f.owner)}`} />
+                  <span className="truncate">{f.name}</span>
+                </div>
+                <div className="text-xs font-bold tabular-nums mt-0.5">
+                  {formatPlainVND(f.balance, hideBalance)}
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
 
