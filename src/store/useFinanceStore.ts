@@ -16,6 +16,20 @@ import { getTodayISO } from '../utils/period';
 const STORAGE_KEY = 'qlct_family_pwa_v1';
 const DELETED_IDS_KEY = 'qlct_deleted_tx_ids_v1';
 const SPOUSE_PINS_KEY = 'qlct_spouse_pins_v1';
+const CLEARED_AT_KEY = 'qlct_cleared_at_v1';
+
+function loadClearedAt(): number {
+  try {
+    const raw = localStorage.getItem(CLEARED_AT_KEY);
+    if (raw) {
+      const n = Number(raw);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+  } catch {
+    // Ignore
+  }
+  return 0;
+}
 
 export interface SpousePins {
   husbandPin: string;
@@ -137,9 +151,19 @@ export function useFinanceStore() {
   const [data, setData] = useState<FinanceData>(loadInitialData);
   const [deletedTxIds, setDeletedTxIds] = useState<string[]>(loadDeletedIds);
   const [spousePins, setSpousePins] = useState<SpousePins>(loadSpousePins);
+  const [clearedAt, setClearedAt] = useState<number>(loadClearedAt);
   const [localMutationVersion, setLocalMutationVersion] = useState(0);
   const dataRef = useRef<FinanceData>(data);
   dataRef.current = data;
+
+  useEffect(() => {
+    try {
+      if (clearedAt > 0) localStorage.setItem(CLEARED_AT_KEY, String(clearedAt));
+      else localStorage.removeItem(CLEARED_AT_KEY);
+    } catch {
+      // Ignore
+    }
+  }, [clearedAt]);
 
   useEffect(() => {
     try {
@@ -568,9 +592,12 @@ export function useFinanceStore() {
     setData(seed);
   }, []);
 
-  const startBlankLedger = useCallback(() => {
+  const startBlankLedger = useCallback((forcedTs?: number): number => {
+    const now = forcedTs && forcedTs > 0 ? forcedTs : Date.now();
+    setClearedAt(now);
     setDeletedTxIds([]);
     setData((prev) => createBlankData(prev.familyName));
+    return now;
   }, []);
 
   const replaceAllData = useCallback((next: FinanceData) => {
@@ -711,6 +738,7 @@ export function useFinanceStore() {
 
   return {
     data,
+    clearedAt,
     deletedTxIds,
     localMutationVersion,
     setFamilyName,

@@ -46,6 +46,11 @@ export default function App() {
 
   const bot = useBotSync({
     isDemoData: store.data.isDemoData,
+    clearedAt: store.clearedAt,
+    onRemoteReset: (ts) => {
+      store.startBlankLedger(ts);
+      showGlobalToast('Sổ đã được xóa trắng đồng bộ từ thiết bị khác / Bot.');
+    },
     onMerge: store.mergeFromBot,
     onNewData: (count) => {
       showGlobalToast(`Đã đồng bộ ${count} giao dịch từ Bot Ví Đôi!`);
@@ -295,7 +300,10 @@ export default function App() {
               onSetFamilyName={store.setFamilyName}
               onExportJSON={store.exportJSON}
               onImportJSON={store.importJSON}
-              onStartBlank={store.startBlankLedger}
+              onStartBlank={() => {
+                const ts = store.startBlankLedger();
+                void bot.pushResetToBot(ts).then((res) => showGlobalToast(res.message));
+              }}
               onResetDemo={store.resetDemoData}
               onVerifyBothPins={store.verifyBothPins}
               onUpdateSpousePin={store.updateSpousePin}

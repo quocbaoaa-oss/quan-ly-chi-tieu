@@ -33,6 +33,8 @@ export interface BotTransaction {
 
 export interface BotPayloadV2 {
   _v: 2;
+  _reset?: boolean;
+  clearedAt?: number;
   deviceId: string;
   ts: number;
   familyCode: string;

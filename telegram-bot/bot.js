@@ -253,19 +253,21 @@ function applyBalanceDelta(tx, sign = 1) {
   w.balance += tx.kind === 'i' ? amt : -amt;
 }
 
-async function broadcastToWebApp() {
+async function broadcastToWebApp(extra = {}) {
   try {
     DB.updatedAt = Date.now();
     const payload = {
       _v: 2,
       deviceId: 'telegram_bot_' + Date.now().toString(36),
       ts: DB.updatedAt,
+      clearedAt: DB.clearedAt || 0,
       familyCode: FAMILY_CODE,
       familyPin: FAMILY_PIN,
       users: DB.users,
       wallets: DB.wallets,
       deletedTxIds: (DB.deletedTxIds || []).slice(-200),
       transactions: (DB.transactions || []).slice(0, 100),
+      ...extra,
     };
     const encrypted = encryptE2EE(payload);
     const res = await fetch(`https://ntfy.sh/${CLOUD_TOPIC}`, {
@@ -290,10 +292,29 @@ async function pullFromWebApp() {
     for (const line of text.trim().split('\n').filter(Boolean)) {
       try {
         const ev = JSON.parse(line);
-        if (!ev || ev.event !== 'message' || !ev.message) continue;
-        let remote = JSON.parse(ev.message);
+        if (!ev || ev.event !== 'message') continue;
+        let rawMsg = ev.message || '';
+        if (ev.attachment && ev.attachment.url) {
+          const attRes = await fetch(ev.attachment.url);
+          if (attRes.ok) rawMsg = await attRes.text();
+        }
+        if (!rawMsg) continue;
+        let remote = JSON.parse(rawMsg);
         if (remote && remote._e2ee) remote = decryptE2EE(remote);
         if (!remote || remote._v !== 2 || String(remote.deviceId || '').startsWith('telegram_bot_')) {
+          continue;
+        }
+        const packetTs = Number(remote.clearedAt || remote.ts || 0);
+        // Nhận lệnh xóa trắng đồng bộ (_reset: true) từ WebApp
+        if (remote._reset === true && packetTs > (DB.clearedAt || 0)) {
+          DB.clearedAt = packetTs;
+          DB.transactions = [];
+          DB.deletedTxIds = [];
+          DB.wallets = DEFAULT_WALLETS.map((dw) => ({ ...dw, balance: 0, balanceUpdatedAt: packetTs }));
+          updated = true;
+          continue;
+        }
+        if ((DB.clearedAt || 0) > 0 && packetTs <= DB.clearedAt) {
           continue;
         }
         if (Array.isArray(remote.deletedTxIds)) {
@@ -721,6 +742,21 @@ async function handleUpdate(update) {
     fd.append('document', new Blob([buf], { type: 'application/json' }), `vidoi_backup_${new Date().toISOString().slice(0, 10)}.json`);
     await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendDocument`, { method: 'POST', body: fd });
     return;
+  }
+
+  if (text.startsWith('/clearall')) {
+    const nowTs = Date.now();
+    DB.clearedAt = nowTs;
+    DB.transactions = [];
+    DB.deletedTxIds = [];
+    DB.wallets = DEFAULT_WALLETS.map((dw) => ({ ...dw, balance: 0, balanceUpdatedAt: nowTs }));
+    saveDB();
+    await broadcastToWebApp({ _reset: true, clearedAt: nowTs, ts: nowTs });
+    return tg('sendMessage', {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text: `🧹 <b>Đã xóa trắng toàn bộ dữ liệu (4 ví về 0 ₫)!</b>\n☁️ Đã phát lệnh đồng bộ xóa trắng sang WebApp.`,
+    });
   }
 
   // Ảnh chụp biến động số dư

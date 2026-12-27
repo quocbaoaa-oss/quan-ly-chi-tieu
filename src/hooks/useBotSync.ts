@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FinanceData, FundItem, Transaction } from '../types/finance';
+import { DEFAULT_FAMILY_FUNDS } from '../data/seed';
 import {
   appTxToBotTx,
   BotPayloadV2,
@@ -56,6 +57,8 @@ function loadBotConfig(): BotConfig {
 
 interface UseBotSyncOptions {
   isDemoData?: boolean;
+  clearedAt?: number;
+  onRemoteReset?: (clearedAtTs: number) => void;
   onMerge: (
     payload: {
       funds: FundItem[];
@@ -67,7 +70,13 @@ interface UseBotSyncOptions {
   onNewData?: (count: number) => void;
 }
 
-export function useBotSync({ isDemoData = false, onMerge, onNewData }: UseBotSyncOptions) {
+export function useBotSync({
+  isDemoData = false,
+  clearedAt = 0,
+  onRemoteReset,
+  onMerge,
+  onNewData,
+}: UseBotSyncOptions) {
   const [config, setConfig] = useState<BotConfig>(loadBotConfig);
   const [status, setStatus] = useState<BotSyncStatus>(
     config.enabled ? 'syncing' : 'disconnected'
@@ -80,8 +89,12 @@ export function useBotSync({ isDemoData = false, onMerge, onNewData }: UseBotSyn
   onMergeRef.current = onMerge;
   const onNewDataRef = useRef(onNewData);
   onNewDataRef.current = onNewData;
+  const onRemoteResetRef = useRef(onRemoteReset);
+  onRemoteResetRef.current = onRemoteReset;
   const isDemoRef = useRef(isDemoData);
   isDemoRef.current = isDemoData;
+  const clearedAtRef = useRef(clearedAt);
+  clearedAtRef.current = clearedAt;
   const pullingRef = useRef(false);
 
   useEffect(() => {
@@ -101,6 +114,23 @@ export function useBotSync({ isDemoData = false, onMerge, onNewData }: UseBotSyn
     (payload: BotPayloadV2, currentDeviceId: string, replaceDemo = false): number => {
       if (!payload || payload._v !== 2) return 0;
       if (payload.deviceId === currentDeviceId) return 0;
+
+      const packetTs = Number(payload.clearedAt || payload.ts || 0);
+
+      // Nhận lệnh xóa trắng đồng bộ từ Bot hoặc điện thoại còn lại
+      if (payload._reset) {
+        if (packetTs > clearedAtRef.current) {
+          clearedAtRef.current = packetTs;
+          isDemoRef.current = false;
+          onRemoteResetRef.current?.(packetTs);
+        }
+        return 0;
+      }
+
+      // Chặn tuyệt đối các gói tin cũ trên ntfy.sh trước thời điểm đã xóa trắng sổ!
+      if (clearedAtRef.current > 0 && packetTs <= clearedAtRef.current) {
+        return 0;
+      }
 
       const funds = Array.isArray(payload.wallets)
         ? payload.wallets.map(botWalletToFund)
@@ -158,6 +188,14 @@ export function useBotSync({ isDemoData = false, onMerge, onNewData }: UseBotSyn
           const decoded = await decryptBotE2EE(pkt, cfg.familyCode, cfg.familyPin);
           if (!decoded) continue;
           decodedCount++;
+          const packetTs = Number(decoded.clearedAt || decoded.ts || 0);
+          if (decoded._reset && packetTs > clearedAtRef.current) {
+            applyDecodedPayload(decoded, cfg.deviceId, false);
+            continue;
+          }
+          if (clearedAtRef.current > 0 && packetTs <= clearedAtRef.current) {
+            continue;
+          }
           const replaceNow =
             decodedCount === 1 &&
             Boolean(options?.replaceDemo ?? isDemoRef.current);
@@ -249,7 +287,49 @@ export function useBotSync({ isDemoData = false, onMerge, onNewData }: UseBotSyn
     [config, topic]
   );
 
-  // Realtime SSE + tự kéo khi quay lại từ Telegram + poll dự phòng 15s (cho iOS/Android)
+  const pushResetToBot = useCallback(
+    async (clearedAtTs: number): Promise<BotSyncResult> => {
+      clearedAtRef.current = clearedAtTs;
+      isDemoRef.current = false;
+      setSyncedCount(0);
+      if (!config.enabled) {
+        return { ok: true, message: 'Đã xóa trắng sổ cục bộ.' };
+      }
+      setStatus('syncing');
+      try {
+        const payload: BotPayloadV2 = {
+          _v: 2,
+          _reset: true,
+          clearedAt: clearedAtTs,
+          deviceId: config.deviceId,
+          ts: clearedAtTs,
+          familyCode: config.familyCode.trim().toUpperCase(),
+          familyPin: config.familyPin.trim(),
+          users: {
+            him: { name: 'Quốc Bảo', color: '#0EA5E9', role: 'Chồng' },
+            her: { name: 'Hoàng Oanh', color: '#EC4899', role: 'Vợ' },
+          },
+          wallets: DEFAULT_FAMILY_FUNDS.map((f) =>
+            fundToBotWallet({ ...f, balance: 0 }, clearedAtTs)
+          ),
+          deletedTxIds: [],
+          transactions: [],
+        };
+        const encrypted = await encryptBotE2EE(payload, config.familyCode, config.familyPin);
+        await publishToBot(topic, encrypted);
+        setStatus('connected');
+        setLastSyncedAt(
+          new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+        );
+        return { ok: true, message: 'Đã phát lệnh xóa trắng đồng bộ sang Bot & máy còn lại!' };
+      } catch {
+        setStatus('error');
+        return { ok: false, message: 'Đã xóa trên máy, nhưng gửi lệnh xóa sang Bot thất bại.' };
+      }
+    },
+    [config, topic]
+  );
+
   useEffect(() => {
     if (!config.enabled) {
       setStatus('disconnected');
@@ -371,5 +451,6 @@ export function useBotSync({ isDemoData = false, onMerge, onNewData }: UseBotSyn
     disconnect,
     pullFromBot,
     pushToBot,
+    pushResetToBot,
   };
 }
