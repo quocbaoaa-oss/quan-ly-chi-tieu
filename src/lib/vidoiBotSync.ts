@@ -220,6 +220,8 @@ export function normalizeBotCategory(
       if (t.includes('thưởng') || t.includes('thuong') || (c.includes('thưởng') && !c.includes('lương'))) {
         return 'Thưởng';
       }
+      if (c.includes('vợ') || /\bvo\b/.test(c)) return 'Lương Vợ';
+      if (c.includes('chồng') || /\bchong\b/.test(c)) return 'Lương Chồng';
       return who === 'Vợ' ? 'Lương Vợ' : 'Lương Chồng';
     }
     if (c.includes('thụ động') || c.includes('lãi') || c.includes('cổ tức')) return 'Thu nhập thụ động';

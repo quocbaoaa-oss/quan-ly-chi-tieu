@@ -143,13 +143,17 @@ function resolveWalletFromContext({ bankText = '', caption = '', senderRole = 'h
 }
 
 /**
- * Chuẩn hóa danh mục lương theo đúng người gửi (Chồng -> Lương Chồng, Vợ -> Lương Vợ).
+ * Chuẩn hóa danh mục lương: giữ nguyên nếu đã ghi rõ "Lương Chồng" / "Lương Vợ"
+ * (cho phép tài khoản MB Chồng nhận Lương Vợ và ngược lại); chỉ mặc định theo
+ * người gửi khi danh mục chỉ ghi chung "Lương".
  */
 function normalizeCategoryByRole(category, kind, senderRole) {
   const trimmed = String(category || '').trim();
   if (kind === 'i') {
     const norm = normalizeText(trimmed);
     if (norm.includes('luong') && !norm.includes('thuong')) {
+      if (/\bvo\b/.test(norm)) return 'Lương Vợ';
+      if (/\bchong\b/.test(norm)) return 'Lương Chồng';
       return senderRole === 'her' ? 'Lương Vợ' : 'Lương Chồng';
     }
   }
@@ -725,8 +729,11 @@ const EXPENSE_CATEGORIES = [
 
 function getCategoriesForItem(item, who) {
   if (item && item.kind === 'i') {
+    const primarySalary = who === 'her' ? 'Lương Vợ' : 'Lương Chồng';
+    const otherSalary = who === 'her' ? 'Lương Chồng' : 'Lương Vợ';
     return [
-      who === 'her' ? 'Lương Vợ' : 'Lương Chồng',
+      primarySalary,
+      otherSalary,
       'Thưởng',
       'Thu nhập thụ động',
       'Thu khác',
