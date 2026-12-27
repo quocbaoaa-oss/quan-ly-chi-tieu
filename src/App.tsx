@@ -309,6 +309,7 @@ export default function App() {
                 void bot.pushResetToBot(ts).then((res) => showGlobalToast(res.message));
               }}
               onResetDemo={store.resetDemoData}
+              onDeduplicate={store.deduplicateTransactions}
               onVerifyBothPins={store.verifyBothPins}
               onUpdateSpousePin={store.updateSpousePin}
             />

@@ -169,41 +169,134 @@ function formatDateKey(item) {
   return `${y}-${m}-${d}`;
 }
 
+function normalizeRefCode(ref) {
+  return String(ref || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+function parseTimeToMinutes(t) {
+  const m = String(t || '').trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(min) || h < 0 || h > 23 || min < 0 || min > 59) {
+    return null;
+  }
+  return h * 60 + min;
+}
+
 /**
- * Chống trùng lặp 3 tầng (không phân biệt `who` để chặn trùng khi cả 2 vợ chồng cùng chụp Timo):
- * - Tầng 1: (wallet + refCode)
- * - Tầng 2: (wallet + date + txTime + kind + amount)
- * - Tầng 3: (wallet + date + kind + amount + 24 ký tự đầu tiêu đề chuẩn hóa)
+ * Chuẩn hóa chuỗi chống sai khác OCR (bỏ dấu, gộp O->0, I/L->1 trong các token/mã).
+ */
+function normalizeOcrText(str) {
+  return normalizeText(str)
+    .split(' ')
+    .filter(Boolean)
+    .map((tok) => (/\d/.test(tok) || tok.length >= 8 ? tok.replace(/o/g, '0').replace(/[il]/g, '1') : tok))
+    .join(' ');
+}
+
+function areTitlesSimilar(a, b) {
+  const na = normalizeOcrText(a);
+  const nb = normalizeOcrText(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+
+  const compactA = na.replace(/\s+/g, '');
+  const compactB = nb.replace(/\s+/g, '');
+  if (compactA.length >= 16 && compactB.length >= 16 && compactA.slice(0, 16) === compactB.slice(0, 16)) {
+    return true;
+  }
+  if (compactA.length >= 6 && compactB.length >= 6 && (compactA.includes(compactB) || compactB.includes(compactA))) {
+    return true;
+  }
+
+  const STOP = new Set(['mbct', 'chuyen', 'tien', 'gd', 'thanh', 'toan', 'tk', 'so', 'cho', 'tai', 'cua', 'the']);
+  const tokensA = na.split(' ').filter((t) => t.length >= 2 && !STOP.has(t));
+  const tokensB = nb.split(' ').filter((t) => t.length >= 2 && !STOP.has(t));
+  if (tokensA.length === 0 || tokensB.length === 0) return false;
+  const setB = new Set(tokensB);
+  const shared = tokensA.filter((t) => setB.has(t)).length;
+  return shared / Math.min(tokensA.length, tokensB.length) >= 0.5;
+}
+
+/**
+ * Chống trùng lặp 4 tầng (xuyên ví để bắt cả lỗi AI nhận nhầm MB ↔ Timo hoặc 2 vợ chồng cùng chụp):
+ * - Tầng 1: Trùng refCode chuẩn hóa (len >= 6) — xuyên ví
+ * - Tầng 2: Cùng (date + kind + amount) + txTime lệch <= 1 phút + (cùng ví | cùng người | nội dung tương đồng)
+ * - Tầng 3: Cùng (date + kind + amount) + nội dung tương đồng (chịu lỗi OCR) + (cùng ví | cùng người)
+ * - Tầng 4: Cùng (wallet + date + kind + amount) khi ít nhất 1 bên thiếu cả giờ lẫn tiêu đề rõ ràng
  */
 function findDuplicateTx(candidate, existingList) {
   const cWallet = String(candidate.wallet || '').trim().toLowerCase();
-  const cRef = String(candidate.refCode || '').trim().toUpperCase();
+  const cWho = String(candidate.who || '').trim().toLowerCase();
+  const cRef = normalizeRefCode(candidate.refCode);
   const cDate = formatDateKey(candidate);
-  const cTime = String(candidate.txTime || '').trim();
+  const cMin = parseTimeToMinutes(candidate.txTime);
   const cKind = String(candidate.kind || 'e');
   const cAmt = Math.abs(Math.round(Number(candidate.amount) || 0));
-  const cTitle = normalizeText(candidate.title).slice(0, 24);
+  const cTitleNorm = normalizeOcrText(candidate.title);
+
+  if (cAmt <= 0) return null;
 
   return (existingList || []).find((ex) => {
-    const eWallet = String(ex.wallet || '').trim().toLowerCase();
-    if (eWallet !== cWallet) return false;
-
-    const eRef = String(ex.refCode || '').trim().toUpperCase();
-    if (cRef && eRef && cRef === eRef) return true;
+    const eRef = normalizeRefCode(ex.refCode);
+    if (cRef.length >= 6 && eRef.length >= 6 && cRef === eRef) return true;
 
     const eDate = formatDateKey(ex);
     const eKind = String(ex.kind || 'e');
     const eAmt = Math.abs(Math.round(Number(ex.amount) || 0));
     if (eDate !== cDate || eKind !== cKind || eAmt !== cAmt) return false;
 
-    const eTime = String(ex.txTime || '').trim();
-    if (cTime && eTime && cTime === eTime) return true;
+    const eWallet = String(ex.wallet || '').trim().toLowerCase();
+    const eWho = String(ex.who || '').trim().toLowerCase();
+    const sameWallet = cWallet && eWallet && cWallet === eWallet;
+    const sameWho = cWho && eWho && cWho === eWho;
 
-    const eTitle = normalizeText(ex.title).slice(0, 24);
-    if (cTitle && eTitle && cTitle === eTitle) return true;
+    const eMin = parseTimeToMinutes(ex.txTime);
+    const timeClose = cMin !== null && eMin !== null && Math.abs(cMin - eMin) <= 1;
+    const titleSimilar = areTitlesSimilar(candidate.title, ex.title);
+
+    if (timeClose && (sameWallet || sameWho || titleSimilar)) return true;
+    if (titleSimilar && (sameWallet || sameWho)) return true;
+
+    const eTitleNorm = normalizeOcrText(ex.title);
+    const weakMeta =
+      cMin === null || eMin === null || !cTitleNorm || !eTitleNorm;
+    if (sameWallet && weakMeta && (cTitleNorm === '' || eTitleNorm === '')) return true;
 
     return false;
   }) || null;
+}
+
+/**
+ * Quét & loại bỏ giao dịch trùng lặp trong mảng hiện có.
+ * Ưu tiên giữ lại bản có refCode / txTime rõ hơn và không bị gán nhầm ví `timo` nếu tiêu đề có dấu hiệu MB.
+ */
+function deduplicateTransactions(list) {
+  const ranked = [...(list || [])].sort((a, b) => {
+    const score = (t) => {
+      let s = 0;
+      if (normalizeRefCode(t.refCode).length >= 6) s += 4;
+      if (parseTimeToMinutes(t.txTime) !== null) s += 2;
+      if (t.wallet && t.wallet !== 'timo') s += 1;
+      return s;
+    };
+    return score(b) - score(a) || Number(a.id || 0) - Number(b.id || 0);
+  });
+
+  const unique = [];
+  const removed = [];
+  for (const tx of ranked) {
+    if (findDuplicateTx(tx, unique)) {
+      removed.push(tx);
+    } else {
+      unique.push(tx);
+    }
+  }
+  unique.sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+  return { unique, removed };
 }
 
 // ============================================================================
@@ -491,7 +584,9 @@ Trả về ĐÚNG JSON thuần (không markdown), theo schema sau:
     }
   ]
 }
-Chú ý: đọc ĐẦY ĐỦ tất cả giao dịch hiển thị trên ảnh, bỏ qua dòng số dư đầu/cuối.`;
+Chú ý:
+- Đọc ĐẦY ĐỦ tất cả giao dịch hiển thị trên ảnh, bỏ qua dòng số dư đầu/cuối.
+- Phân biệt ngân hàng: Nếu ảnh có số tài khoản đuôi 9999 (vd 7580107939999), chữ MB / MBBank / MBCT thì BẮT BUỘC trả "bank": "MB" (KHÔNG trả "TIMO"). Chỉ trả "TIMO" khi ảnh hiện rõ chữ "Timo", "BVBank" hoặc "Bản Việt".`;
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
   const res = await fetch(url, {
@@ -514,7 +609,15 @@ Chú ý: đọc ĐẦY ĐỦ tất cả giao dịch hiển thị trên ảnh, b�
   const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
   const parsed = JSON.parse(rawText);
 
-  const bankInfo = `${parsed.bank || ''} ${parsed.accountTail || ''}`;
+  const itemsTitles = Array.isArray(parsed.items)
+    ? parsed.items.map((it) => String(it.title || '')).join(' ')
+    : '';
+  const bankNorm = normalizeText(`${parsed.bank || ''} ${parsed.accountTail || ''} ${itemsTitles}`);
+  const hasExplicitTimo = /\b(timo|bvbank|ban viet)\b/.test(normalizeText(`${parsed.bank || ''} ${caption || ''}`));
+  const hasMbHint = /\b(mb|mbbank|mb bank|mbct)\b/.test(bankNorm) || /9999/.test(bankNorm);
+  const bankInfo = !hasExplicitTimo && hasMbHint
+    ? `MB ${parsed.accountTail || '9999'}`
+    : `${parsed.bank || ''} ${parsed.accountTail || ''}`;
   const wallet = resolveWalletFromContext({ bankText: bankInfo, caption, senderRole });
 
   const items = Array.isArray(parsed.items)
@@ -959,6 +1062,33 @@ async function handleUpdate(update) {
     return;
   }
 
+  if (text.startsWith('/dedup')) {
+    await pullFromWebApp();
+    const { unique, removed } = deduplicateTransactions(DB.transactions);
+    if (removed.length === 0) {
+      return tg('sendMessage', {
+        chat_id: chatId,
+        parse_mode: 'HTML',
+        text: `✅ <b>Không phát hiện giao dịch trùng lặp</b> trong ${DB.transactions.length} giao dịch hiện có.`,
+      });
+    }
+    const delSet = new Set([...(DB.deletedTxIds || []), ...removed.map((t) => String(t.id))]);
+    DB.deletedTxIds = Array.from(delSet).slice(-300);
+    DB.transactions = unique;
+    recalculateBalances(DB);
+    saveDB();
+    await broadcastToWebApp();
+    const lines = removed.slice(0, 10).map((t) => `• ${formatDateKey(t)} ${t.txTime || ''} · ${formatVND(t.amount)} — ${t.title}`);
+    return tg('sendMessage', {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text:
+        `🧹 <b>Đã xóa ${removed.length} giao dịch trùng lặp</b> và tính lại số dư 4 ví!\n\n` +
+        `${lines.join('\n')}` +
+        `\n\n☁️ Đã đồng bộ E2EE sang WebApp.`,
+    });
+  }
+
   if (text.startsWith('/clearall')) {
     const nowTs = Date.now();
     DB.clearedAt = nowTs;
@@ -1108,6 +1238,8 @@ module.exports = {
   getCategoriesForItem,
   buildCategoryPickerKeyboard,
   findDuplicateTx,
+  areTitlesSimilar,
+  deduplicateTransactions,
   recalculateBalances,
   normalizeText,
   encryptE2EE,

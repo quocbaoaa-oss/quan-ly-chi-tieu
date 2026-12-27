@@ -36,6 +36,7 @@ interface FamilyViewProps {
   onImportJSON: (file: File) => Promise<{ ok: boolean; message: string }>;
   onStartBlank: () => void;
   onResetDemo: () => void;
+  onDeduplicate: () => number;
   onVerifyBothPins: (husbandPin: string, wifePin: string) => { ok: boolean; error?: string };
   onUpdateSpousePin: (
     role: MemberRole,
@@ -58,6 +59,7 @@ export function FamilyView({
   onImportJSON,
   onStartBlank,
   onResetDemo,
+  onDeduplicate,
   onVerifyBothPins,
   onUpdateSpousePin,
 }: FamilyViewProps) {
@@ -412,6 +414,21 @@ export function FamilyView({
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Dữ liệu mẫu
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const removed = onDeduplicate();
+              showToast(
+                removed > 0
+                  ? `Đã phát hiện & xóa ${removed} giao dịch trùng lặp, đã tính lại số dư!`
+                  : 'Không phát hiện giao dịch trùng lặp nào.'
+              );
+            }}
+            className="col-span-2 py-2.5 px-3 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold flex items-center justify-center gap-1.5"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            Quét &amp; xóa giao dịch trùng lặp
           </button>
           <button
             type="button"

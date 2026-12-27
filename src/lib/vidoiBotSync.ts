@@ -267,41 +267,134 @@ export function normalizeTxTitle(str: string): string {
     .trim();
 }
 
+function normalizeRefCode(ref?: string): string {
+  return String(ref ?? '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+function parseTimeToMinutes(t?: string): number | null {
+  const m = String(t ?? '').trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(min) || h < 0 || h > 23 || min < 0 || min > 59) {
+    return null;
+  }
+  return h * 60 + min;
+}
+
 /**
- * Kiểm tra giao dịch trùng lặp 3 tầng (đặc biệt chống trùng khi cả 2 vợ chồng
- * cùng chụp biến động số dư Tài khoản Timo hoặc chụp lặp 1 dòng MB *9999):
- * 1. Trùng ID
- * 2. Trùng (wallet + refCode) — không phân biệt người gửi
- * 3. Trùng (wallet + date + type + Math.abs(amount)) kèm trùng giờ (HH:mm) hoặc 24 ký tự đầu tiêu đề
+ * Chuẩn hóa chuỗi chống sai khác OCR (bỏ dấu, gộp O->0, I/L->1 trong mã/số).
+ */
+export function normalizeOcrText(str: string): string {
+  return normalizeTxTitle(str)
+    .split(' ')
+    .filter(Boolean)
+    .map((tok) => (/\d/.test(tok) || tok.length >= 8 ? tok.replace(/o/g, '0').replace(/[il]/g, '1') : tok))
+    .join(' ');
+}
+
+export function areTitlesSimilar(a: string, b: string): boolean {
+  const na = normalizeOcrText(a);
+  const nb = normalizeOcrText(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+
+  const compactA = na.replace(/\s+/g, '');
+  const compactB = nb.replace(/\s+/g, '');
+  if (compactA.length >= 16 && compactB.length >= 16 && compactA.slice(0, 16) === compactB.slice(0, 16)) {
+    return true;
+  }
+  if (compactA.length >= 6 && compactB.length >= 6 && (compactA.includes(compactB) || compactB.includes(compactA))) {
+    return true;
+  }
+
+  const STOP = new Set(['mbct', 'chuyen', 'tien', 'gd', 'thanh', 'toan', 'tk', 'so', 'cho', 'tai', 'cua', 'the']);
+  const tokensA = na.split(' ').filter((t) => t.length >= 2 && !STOP.has(t));
+  const tokensB = nb.split(' ').filter((t) => t.length >= 2 && !STOP.has(t));
+  if (tokensA.length === 0 || tokensB.length === 0) return false;
+  const setB = new Set(tokensB);
+  const shared = tokensA.filter((t) => setB.has(t)).length;
+  return shared / Math.min(tokensA.length, tokensB.length) >= 0.5;
+}
+
+/**
+ * Kiểm tra giao dịch trùng lặp 4 tầng (khớp 100% với `telegram-bot/bot.js`):
+ * 1. Trùng ID hoặc refCode chuẩn hóa (len >= 6) — xuyên ví
+ * 2. Cùng (date + type + amount) + txTime lệch <= 1 phút + (cùng ví | cùng người | nội dung tương đồng)
+ * 3. Cùng (date + type + amount) + nội dung tương đồng (chịu lỗi OCR) + (cùng ví | cùng người)
+ * 4. Cùng (wallet + date + type + amount) khi ít nhất 1 bên thiếu giờ/tiêu đề rõ ràng
  */
 export function isDuplicateTx(candidate: Transaction, existingList: Transaction[]): boolean {
   const cWallet = candidate.wallet.trim().toLowerCase();
-  const cRef = (candidate.refCode ?? '').trim().toUpperCase();
+  const cWho = candidate.who.trim().toLowerCase();
+  const cRef = normalizeRefCode(candidate.refCode);
   const cAmt = Math.abs(Math.round(candidate.amount));
-  const cTitle = normalizeTxTitle(candidate.title).slice(0, 24);
-  const cTime = (candidate.txTime ?? '').trim();
+  const cMin = parseTimeToMinutes(candidate.txTime);
+  const cTitleNorm = normalizeOcrText(candidate.title);
+
+  if (cAmt <= 0) return false;
 
   return existingList.some((ex) => {
     if (ex.id === candidate.id) return true;
-    const eWallet = ex.wallet.trim().toLowerCase();
-    if (eWallet !== cWallet) return false;
 
-    const eRef = (ex.refCode ?? '').trim().toUpperCase();
-    if (cRef && eRef && cRef === eRef) return true;
+    const eRef = normalizeRefCode(ex.refCode);
+    if (cRef.length >= 6 && eRef.length >= 6 && cRef === eRef) return true;
 
     const eAmt = Math.abs(Math.round(ex.amount));
     if (ex.date !== candidate.date || ex.type !== candidate.type || eAmt !== cAmt) {
       return false;
     }
 
-    const eTime = (ex.txTime ?? '').trim();
-    if (cTime && eTime && cTime === eTime) return true;
+    const eWallet = ex.wallet.trim().toLowerCase();
+    const eWho = ex.who.trim().toLowerCase();
+    const sameWallet = cWallet !== '' && eWallet !== '' && cWallet === eWallet;
+    const sameWho = cWho !== '' && eWho !== '' && cWho === eWho;
 
-    const eTitle = normalizeTxTitle(ex.title).slice(0, 24);
-    if (cTitle && eTitle && cTitle === eTitle) return true;
+    const eMin = parseTimeToMinutes(ex.txTime);
+    const timeClose = cMin !== null && eMin !== null && Math.abs(cMin - eMin) <= 1;
+    const titleSimilar = areTitlesSimilar(candidate.title, ex.title);
+
+    if (timeClose && (sameWallet || sameWho || titleSimilar)) return true;
+    if (titleSimilar && (sameWallet || sameWho)) return true;
+
+    const eTitleNorm = normalizeOcrText(ex.title);
+    const weakMeta = cMin === null || eMin === null || !cTitleNorm || !eTitleNorm;
+    if (sameWallet && weakMeta && (cTitleNorm === '' || eTitleNorm === '')) return true;
 
     return false;
   });
+}
+
+/**
+ * Quét & loại bỏ giao dịch trùng lặp trong mảng giao dịch của WebApp.
+ * Ưu tiên giữ lại bản có refCode / txTime rõ hơn và ví cụ thể hơn.
+ */
+export function deduplicateAppTransactions(
+  transactions: Transaction[]
+): { unique: Transaction[]; removedIds: string[] } {
+  const score = (t: Transaction) => {
+    let s = 0;
+    if (normalizeRefCode(t.refCode).length >= 6) s += 4;
+    if (parseTimeToMinutes(t.txTime) !== null) s += 2;
+    if (!t.wallet.toLowerCase().includes('timo')) s += 1;
+    return s;
+  };
+  const ranked = [...transactions].sort(
+    (a, b) => score(b) - score(a) || b.date.localeCompare(a.date) || a.id.localeCompare(b.id)
+  );
+  const unique: Transaction[] = [];
+  const removedIds: string[] = [];
+  for (const tx of ranked) {
+    if (isDuplicateTx(tx, unique)) {
+      removedIds.push(tx.id);
+    } else {
+      unique.push(tx);
+    }
+  }
+  unique.sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+  return { unique, removedIds };
 }
 
 export function botTxToAppTx(

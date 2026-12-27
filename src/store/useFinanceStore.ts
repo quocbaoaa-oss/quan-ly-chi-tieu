@@ -10,7 +10,7 @@ import {
   TransactionPayload,
 } from '../types/finance';
 import { createBlankData, createSeedData } from '../data/seed';
-import { isDuplicateTx } from '../lib/vidoiBotSync';
+import { deduplicateAppTransactions, isDuplicateTx } from '../lib/vidoiBotSync';
 import {
   ensureOpeningBalances,
   recalculateFundBalances,
@@ -763,6 +763,30 @@ export function useFinanceStore() {
     []
   );
 
+  const deduplicateTransactions = useCallback((): number => {
+    const current = dataRef.current;
+    const { unique, removedIds } = deduplicateAppTransactions(current.transactions);
+    if (removedIds.length === 0) return 0;
+
+    setDeletedTxIds((prev) =>
+      Array.from(new Set([...prev, ...removedIds])).slice(-300)
+    );
+    setData((prev) => {
+      const removedSet = new Set(removedIds);
+      const nextTransactions = prev.transactions.filter((t) => !removedSet.has(t.id));
+      return {
+        ...prev,
+        funds: recalculateFundBalances(
+          ensureOpeningBalances(prev.funds, prev.transactions),
+          nextTransactions
+        ),
+        transactions: nextTransactions.length === unique.length ? nextTransactions : unique,
+      };
+    });
+    setLocalMutationVersion((v) => v + 1);
+    return removedIds.length;
+  }, []);
+
   return {
     data,
     clearedAt,
@@ -787,6 +811,7 @@ export function useFinanceStore() {
     startBlankLedger,
     replaceAllData,
     mergeFromBot,
+    deduplicateTransactions,
     verifyBothPins,
     updateSpousePin,
   };
