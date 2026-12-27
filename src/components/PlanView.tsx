@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import { ColorKey, FinanceData } from '../types/finance';
 import { COLOR_KEYS, COLOR_STYLES, formatCompactVND, formatPlainVND } from '../utils/format';
-import { addMonthsYM, getPeriodLabel, isDateInPeriod } from '../utils/period';
+import { computeBudgetSummary } from '../utils/calculations';
+import { addMonthsYM, getPeriodLabel } from '../utils/period';
 
 interface PlanViewProps {
   data: FinanceData;
@@ -35,33 +36,26 @@ export function PlanView({
   const [contribAmount, setContribAmount] = useState('');
   const [contribWallet, setContribWallet] = useState(data.funds[0]?.name ?? 'Tài khoản Timo');
 
-  const monthExpenses = data.transactions.filter(
-    (t) => t.type === 'expense' && isDateInPeriod(t.date, selectedMonth, 'month')
+  const budgetSummary = computeBudgetSummary(
+    data.categories.expense,
+    data.transactions,
+    selectedMonth
   );
-  const spentByCat = new Map<string, number>();
-  monthExpenses.forEach((t) => {
-    spentByCat.set(t.category, (spentByCat.get(t.category) ?? 0) + Math.abs(t.amount));
+  const budgets = budgetSummary.rows.map((r) => {
+    const bar = r.pct > 90 ? 'bg-rose-400' : r.pct >= 75 ? 'bg-amber-400' : 'bg-emerald-500';
+    const badge =
+      r.pct > 90
+        ? 'bg-rose-50 text-rose-600'
+        : r.pct >= 75
+          ? 'bg-amber-50 text-amber-700'
+          : 'bg-emerald-50 text-emerald-700';
+    const cs = COLOR_STYLES[r.color] ?? COLOR_STYLES.rose;
+    return { ...r, dot: cs.dot, bar, badge };
   });
-
-  const budgets = data.categories.expense
-    .filter((c) => c.active && (c.budget ?? 0) > 0)
-    .map((c) => {
-      const used = spentByCat.get(c.name) ?? 0;
-      const limit = c.budget ?? 0;
-      const pct = limit > 0 ? Math.round((used / limit) * 100) : 0;
-      const bar = pct > 90 ? 'bg-rose-400' : pct >= 75 ? 'bg-amber-400' : 'bg-emerald-500';
-      const badge =
-        pct > 90
-          ? 'bg-rose-50 text-rose-600'
-          : pct >= 75
-            ? 'bg-amber-50 text-amber-700'
-            : 'bg-emerald-50 text-emerald-700';
-      const cs = COLOR_STYLES[c.color] ?? COLOR_STYLES.rose;
-      return { id: c.id, name: c.name, dot: cs.dot, used, limit, pct, bar, badge };
-    });
-
-  const totalBudget = budgets.reduce((s, b) => s + b.limit, 0);
-  const totalUsed = budgets.reduce((s, b) => s + b.used, 0);
+  const totalBudget = budgetSummary.totalBudget;
+  const totalUsed = budgetSummary.totalBudgetedUsed;
+  const unbudgetedUsed = budgetSummary.unbudgetedUsed;
+  const totalMonthExpense = budgetSummary.totalMonthExpense;
 
   const handleCreateGoal = () => {
     const target = parseInt(goalTarget.replace(/\D/g, ''), 10) || 0;
@@ -105,6 +99,12 @@ export function PlanView({
               <strong className="text-slate-800">{formatCompactVND(totalUsed, hideBalance)}</strong>{' '}
               / {formatCompactVND(totalBudget, hideBalance)}
             </p>
+            {unbudgetedUsed > 0 && (
+              <p className="text-xs text-amber-700 mt-0.5 tabular-nums">
+                Ngoài hạn mức: {formatCompactVND(unbudgetedUsed, hideBalance)} · Tổng chi tháng:{' '}
+                <strong>{formatCompactVND(totalMonthExpense, hideBalance)}</strong>
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-1">
             <button
@@ -147,6 +147,17 @@ export function PlanView({
                     className={`h-full rounded-full ${b.bar} transition-all`}
                     style={{ width: `${Math.min(b.pct, 100)}%` }}
                   />
+                </div>
+                <div className="flex justify-end text-xs tabular-nums">
+                  {b.remaining >= 0 ? (
+                    <span className="text-slate-400">
+                      Còn {formatPlainVND(b.remaining, hideBalance)}
+                    </span>
+                  ) : (
+                    <span className="text-rose-600 font-semibold">
+                      Vượt {formatPlainVND(Math.abs(b.remaining), hideBalance)}
+                    </span>
+                  )}
                 </div>
               </div>
             ))}
@@ -229,7 +240,8 @@ export function PlanView({
 
         {data.goals.map((g) => {
           const cs = COLOR_STYLES[g.color] ?? COLOR_STYLES.emerald;
-          const pct = g.target > 0 ? Math.min(100, Math.round((g.current / g.target) * 100)) : 0;
+          const rawPct = g.target > 0 ? Math.round((g.current / g.target) * 100) : 0;
+          const barPct = Math.min(100, Math.max(0, rawPct));
           const isOpen = contributingId === g.id;
           return (
             <div
@@ -243,7 +255,7 @@ export function PlanView({
                 <div className="flex items-center gap-2 shrink-0">
                   <span className={`text-xs font-semibold tabular-nums ${cs.text}`}>
                     {formatCompactVND(g.current, hideBalance)} /{' '}
-                    {formatCompactVND(g.target, hideBalance)} ({pct}%)
+                    {formatCompactVND(g.target, hideBalance)} ({rawPct}%)
                   </span>
                   <button
                     type="button"
@@ -256,7 +268,7 @@ export function PlanView({
                 </div>
               </div>
               <div className="h-2 rounded-full bg-white overflow-hidden">
-                <div className={`h-full rounded-full ${cs.bar} transition-all`} style={{ width: `${pct}%` }} />
+                <div className={`h-full rounded-full ${cs.bar} transition-all`} style={{ width: `${barPct}%` }} />
               </div>
 
               {isOpen ? (

@@ -170,11 +170,13 @@ export async function decryptBotE2EE(
 export function botWalletToFund(bw: BotWallet): FundItem {
   const owner: FundOwner =
     bw.owner === 'her' ? 'wife' : bw.owner === 'him' ? 'husband' : 'shared';
+  const bal = Math.round(Number(bw.balance ?? 0));
   return {
     id: bw.id,
     name: bw.name || bw.id,
     owner,
-    balance: Math.round(Number(bw.balance ?? 0)),
+    balance: bal,
+    openingBalance: 0,
   };
 }
 
@@ -315,22 +317,34 @@ export function botTxToAppTx(
   const catLower = String(bt.category ?? '').toLowerCase();
   const isInvestCat =
     catLower.includes('đầu tư') ||
-    catLower.includes('tiết kiệm') ||
     catLower.includes('dau tu') ||
-    catLower.includes('tiet kiem');
+    catLower.includes('tiết kiệm') ||
+    catLower.includes('tiet kiem') ||
+    catLower.includes('chứng khoán') ||
+    catLower.includes('chung khoan') ||
+    catLower.includes('etf') ||
+    catLower.includes('vàng tích lũy') ||
+    catLower.includes('vang tich luy') ||
+    catLower.includes('quỹ mở') ||
+    catLower.includes('quy mo');
 
   const type: Transaction['type'] =
     bt.kind === 't'
       ? 'transfer'
-      : bt.kind === 'i'
-        ? 'income'
-        : isInvestCat
-          ? 'invest'
+      : isInvestCat && (bt.kind === 'e' || bt.kind === 'i')
+        ? 'invest'
+        : bt.kind === 'i'
+          ? 'income'
           : 'expense';
+
+  const investDirection: Transaction['investDirection'] =
+    type === 'invest' ? (bt.kind === 'i' ? 'out' : 'in') : undefined;
 
   const absAmt = Math.abs(Math.round(Number(bt.amount ?? 0)));
   const amount =
-    type === 'income' || type === 'transfer' ? absAmt : -absAmt;
+    type === 'income' || type === 'transfer' || investDirection === 'out'
+      ? absAmt
+      : -absAmt;
 
   const who: 'Chồng' | 'Vợ' = bt.who === 'her' ? 'Vợ' : 'Chồng';
   const title = String(bt.title || bt.category || 'Giao dịch từ Bot');
@@ -344,7 +358,7 @@ export function botTxToAppTx(
   return {
     id: String(bt.id),
     type,
-    investDirection: type === 'invest' ? 'in' : undefined,
+    investDirection,
     title,
     category,
     amount,

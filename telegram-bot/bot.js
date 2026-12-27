@@ -239,18 +239,34 @@ function saveDB() {
   fs.writeFileSync(DB_FILE, JSON.stringify(DB, null, 2), 'utf8');
 }
 
-function applyBalanceDelta(tx, sign = 1) {
+function applyBalanceDelta(tx, sign = 1, wallets = DB.wallets) {
   const amt = Math.abs(Math.round(Number(tx.amount) || 0)) * sign;
   if (tx.kind === 't') {
-    const fromW = DB.wallets.find((w) => w.id === tx.wallet);
-    const toW = DB.wallets.find((w) => w.id === tx.toWallet);
+    if (tx.wallet === tx.toWallet) return;
+    const fromW = wallets.find((w) => w.id === tx.wallet);
+    const toW = wallets.find((w) => w.id === tx.toWallet);
     if (fromW) fromW.balance -= amt;
     if (toW) toW.balance += amt;
     return;
   }
-  const w = DB.wallets.find((item) => item.id === tx.wallet);
+  const w = wallets.find((item) => item.id === tx.wallet);
   if (!w) return;
   w.balance += tx.kind === 'i' ? amt : -amt;
+}
+
+/**
+ * Tính lại toàn bộ số dư 4 ví từ nguồn sự thật duy nhất (db.transactions),
+ * ngăn chặn hoàn toàn tình trạng lệch số dư do đồng bộ 2 chiều hoặc ghi đè balance.
+ */
+function recalculateBalances(db) {
+  ensureWallets(db);
+  db.wallets.forEach((w) => {
+    w.balance = 0;
+  });
+  for (const tx of db.transactions || []) {
+    applyBalanceDelta(tx, 1, db.wallets);
+  }
+  return db.wallets;
 }
 
 async function broadcastToWebApp(extra = {}) {
@@ -356,7 +372,10 @@ async function pullFromWebApp() {
       }
     }
     DB.lastCloudSyncSec = Math.floor(Date.now() / 1000);
-    if (updated) saveDB();
+    if (updated) {
+      recalculateBalances(DB);
+      saveDB();
+    }
     return updated;
   } catch {
     return false;
@@ -727,6 +746,7 @@ async function handleUpdate(update) {
 
   if (text.startsWith('/vi') || text.startsWith('/sodu')) {
     await pullFromWebApp();
+    recalculateBalances(DB);
     const total = DB.wallets.reduce((s, w) => s + (w.balance || 0), 0);
     const lines = DB.wallets.map((w) => `${w.icon} <b>${w.name}:</b> ${(w.balance || 0).toLocaleString('vi-VN')} ₫`);
     return tg('sendMessage', {
@@ -892,6 +912,7 @@ module.exports = {
   detectRoleFromTelegramUser,
   resolveWalletFromContext,
   findDuplicateTx,
+  recalculateBalances,
   normalizeText,
   encryptE2EE,
   decryptE2EE,

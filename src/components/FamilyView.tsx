@@ -14,7 +14,11 @@ import {
 } from 'lucide-react';
 import { FinanceData, FundOwner, MemberRole } from '../types/finance';
 import { exportTransactionsToCSV, formatPlainVND } from '../utils/format';
-import { getPeriodLabel, isDateInPeriod } from '../utils/period';
+import {
+  computePendingReimbursements,
+  computeSharedContributions,
+} from '../utils/calculations';
+import { getPeriodLabel } from '../utils/period';
 import { CloudSyncCard, CloudSyncCardProps } from './CloudSyncCard';
 import { BotSyncCard, BotSyncCardProps } from './BotSyncCard';
 
@@ -81,35 +85,22 @@ export function FamilyView({
 
   const sharedFundName =
     data.funds.find((f) => f.owner === 'shared')?.name ?? 'Tài khoản Timo';
+  const wifePersonalFundName =
+    data.funds.find((f) => f.owner === 'wife')?.name ?? 'Ví riêng Vợ';
+  const husbandPersonalFundName =
+    data.funds.find((f) => f.owner === 'husband')?.name ?? 'Ví riêng Chồng';
 
-  // Thống kê đóng góp vào Ví chung (Tài khoản Timo) trong tháng đang chọn
-  const sharedIncome = (who: MemberRole) =>
-    data.transactions
-      .filter(
-        (t) =>
-          isDateInPeriod(t.date, selectedMonth, 'month') &&
-          t.who === who &&
-          ((t.type === 'income' && t.wallet === sharedFundName) ||
-            (t.type === 'transfer' && t.toWallet === sharedFundName))
-      )
-      .reduce((s, t) => s + Math.abs(t.amount), 0);
-
-  const husbandContrib = sharedIncome('Chồng');
-  const wifeContrib = sharedIncome('Vợ');
-  const totalContrib = husbandContrib + wifeContrib;
-  const husbandPct = totalContrib > 0 ? Math.round((husbandContrib / totalContrib) * 100) : 50;
-  const wifePct = totalContrib > 0 ? 100 - husbandPct : 50;
+  // Thống kê đóng góp vào Ví chung trong tháng đang chọn
+  const { husbandContrib, wifeContrib, totalContrib, husbandPct, wifePct } =
+    computeSharedContributions(data.transactions, sharedFundName, selectedMonth);
 
   // Các khoản chi hộ chưa hoàn (tất cả thời gian để không bị bỏ sót)
-  const pendingByRole = (who: MemberRole) =>
-    data.transactions.filter(
-      (t) => t.type === 'expense' && t.reimburse && !t.reimbursed && t.who === who
-    );
-
-  const pendingHusband = pendingByRole('Chồng');
-  const pendingWife = pendingByRole('Vợ');
-  const sumHusband = pendingHusband.reduce((s, t) => s + Math.abs(t.amount), 0);
-  const sumWife = pendingWife.reduce((s, t) => s + Math.abs(t.amount), 0);
+  const {
+    husband: pendingHusband,
+    wife: pendingWife,
+    sumHusband,
+    sumWife,
+  } = computePendingReimbursements(data.transactions);
 
   const showToast = (msg: string) => {
     setStatusMsg(msg);
@@ -200,7 +191,7 @@ export function FamilyView({
             Đóng góp {sharedFundName} ({getPeriodLabel(selectedMonth, 'month')})
           </span>
           <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-600 font-semibold">
-            {husbandPct}% / {wifePct}%
+            {totalContrib > 0 ? `${husbandPct}% / ${wifePct}%` : 'Chưa có đóng góp'}
           </span>
         </div>
         <div className="grid grid-cols-2 gap-3">
@@ -229,7 +220,7 @@ export function FamilyView({
         <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <p className="text-sm font-semibold text-slate-800">Hoàn về MB Vợ (*9999)</p>
+              <p className="text-sm font-semibold text-slate-800">Hoàn về {wifePersonalFundName}</p>
               <p className="text-xs text-slate-500 mt-0.5">
                 {pendingWife.length
                   ? `${pendingWife.length} khoản: ${pendingWife.map((t) => t.title).join(', ')}`
@@ -258,7 +249,7 @@ export function FamilyView({
         <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <p className="text-sm font-semibold text-slate-800">Hoàn về MB Chồng (*9999)</p>
+              <p className="text-sm font-semibold text-slate-800">Hoàn về {husbandPersonalFundName}</p>
               <p className="text-xs text-slate-500 mt-0.5">
                 {pendingHusband.length
                   ? `${pendingHusband.length} khoản: ${pendingHusband.map((t) => t.title).join(', ')}`

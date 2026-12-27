@@ -319,7 +319,7 @@ export function createBlankData(familyName = 'Nhà Bảo & Oanh'): FinanceData {
     familyName,
     currentUser: 'Chồng',
     isDemoData: false,
-    funds: DEFAULT_FAMILY_FUNDS.map((f) => ({ ...f, balance: 0 })),
+    funds: DEFAULT_FAMILY_FUNDS.map((f) => ({ ...f, balance: 0, openingBalance: 0 })),
     categories: {
       income: DEFAULT_CATEGORIES.income.map((c) => ({ ...c })),
       expense: DEFAULT_CATEGORIES.expense.map((c) => ({ ...c })),

@@ -68,7 +68,7 @@ export function BotSyncCard({
             </p>
             <p className="text-slate-500 flex items-center gap-1 mt-0.5">
               <Lock className="w-3 h-3 text-emerald-600 shrink-0" />
-              E2EE AES-256 · ntfy.sh · v2.1
+              E2EE AES-256 · ntfy.sh · v2.2
             </p>
           </div>
         </div>

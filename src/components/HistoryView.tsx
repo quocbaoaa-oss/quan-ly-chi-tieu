@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { PeriodMode, Transaction } from '../types/finance';
 import { formatVND } from '../utils/format';
+import { computeHistorySummary } from '../utils/calculations';
 import { formatDayGroupHeader, getPeriodLabel, isDateInPeriod } from '../utils/period';
 import { PeriodBar } from './PeriodBar';
 import { TransactionRow } from './TransactionRow';
@@ -61,6 +62,8 @@ export function HistoryView({
       })
       .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
   }, [transactions, selectedMonth, periodMode, filter, search]);
+
+  const summary = useMemo(() => computeHistorySummary(filtered), [filtered]);
 
   const groups = useMemo(() => {
     const result: { date: string; items: Transaction[]; net: number }[] = [];
@@ -138,6 +141,32 @@ export function HistoryView({
             {f.label}
           </button>
         ))}
+      </div>
+
+      {/* Filtered Summary Strip */}
+      <div className="grid grid-cols-3 gap-2 p-2.5 rounded-2xl bg-white border border-slate-100 shadow-sm text-xs">
+        <div className="px-2 py-1 rounded-xl bg-emerald-50/70">
+          <div className="text-emerald-700/80 font-medium">Thu vào</div>
+          <div className="font-bold text-emerald-700 tabular-nums mt-0.5 truncate">
+            {formatVND(summary.totalIn, hideBalance)}
+          </div>
+        </div>
+        <div className="px-2 py-1 rounded-xl bg-rose-50/70">
+          <div className="text-rose-600/80 font-medium">Chi ra</div>
+          <div className="font-bold text-rose-600 tabular-nums mt-0.5 truncate">
+            {formatVND(-summary.totalOut, hideBalance)}
+          </div>
+        </div>
+        <div className="px-2 py-1 rounded-xl bg-slate-50">
+          <div className="text-slate-500 font-medium">Ròng</div>
+          <div
+            className={`font-bold tabular-nums mt-0.5 truncate ${
+              summary.net >= 0 ? 'text-emerald-700' : 'text-rose-600'
+            }`}
+          >
+            {formatVND(summary.net, hideBalance)}
+          </div>
+        </div>
       </div>
 
       {/* Grouped List */}

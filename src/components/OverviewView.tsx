@@ -20,6 +20,10 @@ import {
   getPrevShortLabel,
   isDateInPeriod,
 } from '../utils/period';
+import {
+  computePeriodSummary,
+  filterScopedTransactions,
+} from '../utils/calculations';
 import { PeriodBar } from './PeriodBar';
 import { TransactionRow } from './TransactionRow';
 
@@ -59,9 +63,6 @@ export function OverviewView({
   const [metric, setMetric] = useState<CategoryGroup>('expense');
 
   const mineOwner = data.currentUser === 'Vợ' ? 'wife' : 'husband';
-  const getFundOwner = (walletName?: string) =>
-    data.funds.find((f) => f.name === walletName)?.owner ?? null;
-
   const visibleFunds = data.funds.filter((f) => {
     if (scope === 'shared') return f.owner === 'shared';
     if (scope === 'mine') return f.owner === mineOwner;
@@ -69,21 +70,12 @@ export function OverviewView({
   });
   const totalFundBalance = visibleFunds.reduce((sum, f) => sum + f.balance, 0);
 
-  const scopedAll = data.transactions.filter((t) => {
-    if (scope === 'shared') {
-      if (t.type === 'transfer') {
-        return getFundOwner(t.wallet) === 'shared' || getFundOwner(t.toWallet) === 'shared';
-      }
-      return getFundOwner(t.wallet) === 'shared' || t.reimburse;
-    }
-    if (scope === 'mine') {
-      if (t.type === 'transfer') {
-        return getFundOwner(t.wallet) === mineOwner || getFundOwner(t.toWallet) === mineOwner;
-      }
-      return t.who === data.currentUser && getFundOwner(t.wallet) !== 'shared';
-    }
-    return true;
-  });
+  const scopedAll = filterScopedTransactions(
+    data.transactions,
+    data.funds,
+    scope,
+    data.currentUser
+  );
 
   const periodTx = scopedAll
     .filter((t) => isDateInPeriod(t.date, selectedMonth, periodMode))
@@ -93,33 +85,23 @@ export function OverviewView({
   const prevTx = scopedAll.filter((t) => isDateInPeriod(t.date, prevRef, periodMode));
   const prevLabel = getPrevShortLabel(selectedMonth, periodMode);
 
-  const incomeTx = periodTx.filter((t) => t.type === 'income');
-  const expenseTx = periodTx.filter((t) => t.type === 'expense');
-  const investTx = periodTx.filter((t) => t.type === 'invest');
+  const {
+    incomeTx,
+    expenseTx,
+    investTx,
+    totalIncome,
+    totalExpense,
+    totalInvestIn,
+    totalInvestOut,
+    netInvest,
+    netCashflow,
+  } = computePeriodSummary(periodTx);
 
-  const totalIncome = incomeTx.reduce((s, t) => s + Math.abs(t.amount), 0);
-  const totalExpense = expenseTx.reduce((s, t) => s + Math.abs(t.amount), 0);
-  const totalInvestIn = investTx
-    .filter((t) => t.investDirection !== 'out')
-    .reduce((s, t) => s + Math.abs(t.amount), 0);
-  const totalInvestOut = investTx
-    .filter((t) => t.investDirection === 'out')
-    .reduce((s, t) => s + Math.abs(t.amount), 0);
-  const netInvest = totalInvestIn - totalInvestOut;
-
-  const prevIncome = prevTx
-    .filter((t) => t.type === 'income')
-    .reduce((s, t) => s + Math.abs(t.amount), 0);
-  const prevExpense = prevTx
-    .filter((t) => t.type === 'expense')
-    .reduce((s, t) => s + Math.abs(t.amount), 0);
-  const prevInvestIn = prevTx
-    .filter((t) => t.type === 'invest' && t.investDirection !== 'out')
-    .reduce((s, t) => s + Math.abs(t.amount), 0);
-  const prevInvestOut = prevTx
-    .filter((t) => t.type === 'invest' && t.investDirection === 'out')
-    .reduce((s, t) => s + Math.abs(t.amount), 0);
-  const prevNetInvest = prevInvestIn - prevInvestOut;
+  const {
+    totalIncome: prevIncome,
+    totalExpense: prevExpense,
+    netInvest: prevNetInvest,
+  } = computePeriodSummary(prevTx);
 
   const incDelta = calcPctDelta(totalIncome, prevIncome);
   const expDelta = calcPctDelta(totalExpense, prevExpense);
@@ -315,6 +297,12 @@ export function OverviewView({
         <p className="text-3xl font-bold tracking-tight tabular-nums">
           {formatPlainVND(totalFundBalance, hideBalance)}
         </p>
+        <div className="flex items-center justify-between gap-2 text-xs text-emerald-50/95 bg-white/10 rounded-xl px-3 py-1.5">
+          <span>Dòng tiền ròng kỳ này (Thu − Chi − Đầu tư ròng)</span>
+          <span className="font-bold tabular-nums shrink-0">
+            {formatVND(netCashflow, hideBalance)}
+          </span>
+        </div>
         <div className="pt-3 border-t border-white/20 grid grid-cols-2 sm:grid-cols-4 gap-2">
           {visibleFunds.map((f) => (
             <div key={f.id} className="px-3 py-2 rounded-xl bg-white/15 backdrop-blur-sm">
@@ -523,8 +511,8 @@ export function OverviewView({
                         {g.name}
                       </span>
                       <span className="tabular-nums text-slate-500 shrink-0">
-                        Ròng{' '}
-                        <strong className="text-sky-600">
+                        {g.net < 0 ? 'Rút ròng ' : 'Ròng '}
+                        <strong className={g.net < 0 ? 'text-teal-600' : 'text-sky-600'}>
                           {formatPlainVND(Math.abs(g.net), hideBalance)}
                         </strong>
                       </span>

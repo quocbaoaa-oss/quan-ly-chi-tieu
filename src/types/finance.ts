@@ -30,6 +30,7 @@ export interface FundItem {
   name: string;
   owner: FundOwner;
   balance: number;
+  openingBalance?: number;
 }
 
 export interface Transaction {

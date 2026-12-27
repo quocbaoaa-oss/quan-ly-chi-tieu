@@ -11,6 +11,11 @@ import {
 } from '../types/finance';
 import { createBlankData, createSeedData } from '../data/seed';
 import { isDuplicateTx } from '../lib/vidoiBotSync';
+import {
+  ensureOpeningBalances,
+  recalculateFundBalances,
+  toSignedAmount,
+} from '../utils/calculations';
 import { getTodayISO } from '../utils/period';
 
 const STORAGE_KEY = 'qlct_family_pwa_v1';
@@ -94,7 +99,7 @@ function loadInitialData(): FinanceData {
               ? 'Nhà Bảo & Oanh'
               : parsed.familyName,
           currentUser: parsed.currentUser === 'Vợ' ? 'Vợ' : 'Chồng',
-          funds: parsed.funds,
+          funds: ensureOpeningBalances(parsed.funds, parsed.transactions),
           categories: parsed.categories,
           transactions: parsed.transactions,
           goals: parsed.goals,
@@ -104,7 +109,11 @@ function loadInitialData(): FinanceData {
   } catch {
     // Fallback to seed data if storage is unavailable or corrupted
   }
-  return createSeedData();
+  const seed = createSeedData();
+  return {
+    ...seed,
+    funds: ensureOpeningBalances(seed.funds, seed.transactions),
+  };
 }
 
 export function applyTxToFunds(
@@ -135,16 +144,6 @@ export function applyTxToFunds(
     }
     return f;
   });
-}
-
-function toSignedAmount(payload: TransactionPayload): number {
-  const val = Math.abs(payload.amount);
-  if (payload.type === 'income') return val;
-  if (payload.type === 'expense') return -val;
-  if (payload.type === 'invest') {
-    return payload.investDirection === 'out' ? val : -val;
-  }
-  return val;
 }
 
 export function useFinanceStore() {
@@ -282,21 +281,27 @@ export function useFinanceStore() {
       if (editingId) {
         const oldTx = prev.transactions.find((t) => t.id === editingId);
         if (!oldTx) return prev;
-        let nextFunds = applyTxToFunds(prev.funds, oldTx, -1);
-        nextFunds = applyTxToFunds(nextFunds, nextTx, 1);
+        const nextTransactions = prev.transactions.map((t) => (t.id === editingId ? nextTx : t));
         return {
           ...prev,
           isDemoData: false,
-          funds: nextFunds,
-          transactions: prev.transactions.map((t) => (t.id === editingId ? nextTx : t)),
+          funds: recalculateFundBalances(
+            ensureOpeningBalances(prev.funds, prev.transactions),
+            nextTransactions
+          ),
+          transactions: nextTransactions,
         };
       }
 
+      const nextTransactions = [nextTx, ...prev.transactions];
       return {
         ...prev,
         isDemoData: false,
-        funds: applyTxToFunds(prev.funds, nextTx, 1),
-        transactions: [nextTx, ...prev.transactions],
+        funds: recalculateFundBalances(
+          ensureOpeningBalances(prev.funds, prev.transactions),
+          nextTransactions
+        ),
+        transactions: nextTransactions,
       };
     });
     setLocalMutationVersion((v) => v + 1);
@@ -306,10 +311,14 @@ export function useFinanceStore() {
     setData((prev) => {
       const oldTx = prev.transactions.find((t) => t.id === id);
       if (!oldTx) return prev;
+      const nextTransactions = prev.transactions.filter((t) => t.id !== id);
       return {
         ...prev,
-        funds: applyTxToFunds(prev.funds, oldTx, -1),
-        transactions: prev.transactions.filter((t) => t.id !== id),
+        funds: recalculateFundBalances(
+          ensureOpeningBalances(prev.funds, prev.transactions),
+          nextTransactions
+        ),
+        transactions: nextTransactions,
       };
     });
     setDeletedTxIds((prev) => (prev.includes(id) ? prev : [...prev.slice(-299), id]));
@@ -362,10 +371,14 @@ export function useFinanceStore() {
         pendingIds.has(t.id) ? { ...t, reimbursed: true } : t
       );
 
+      const nextTransactions = [transferTx, ...updatedTxList];
       return {
         ...prev,
-        funds: applyTxToFunds(prev.funds, transferTx, 1),
-        transactions: [transferTx, ...updatedTxList],
+        funds: recalculateFundBalances(
+          ensureOpeningBalances(prev.funds, prev.transactions),
+          nextTransactions
+        ),
+        transactions: nextTransactions,
       };
     });
     setLocalMutationVersion((v) => v + 1);
@@ -501,15 +514,21 @@ export function useFinanceStore() {
         date: getTodayISO(),
         reimburse: false,
       };
+      const nextTransactions = [investTx, ...prev.transactions];
       return {
         ...prev,
-        funds: applyTxToFunds(prev.funds, investTx, 1),
-        transactions: [investTx, ...prev.transactions],
+        isDemoData: false,
+        funds: recalculateFundBalances(
+          ensureOpeningBalances(prev.funds, prev.transactions),
+          nextTransactions
+        ),
+        transactions: nextTransactions,
         goals: prev.goals.map((g) =>
           g.id === goalId ? { ...g, current: g.current + val } : g
         ),
       };
     });
+    setLocalMutationVersion((v) => v + 1);
   }, []);
 
   const deleteGoal = useCallback((goalId: string) => {
@@ -536,6 +555,7 @@ export function useFinanceStore() {
               name,
               owner: payload.owner,
               balance: Math.round(payload.balance || 0),
+              openingBalance: Math.round(payload.balance || 0),
             },
           ],
         };
@@ -575,7 +595,7 @@ export function useFinanceStore() {
             ? 'Nhà Bảo & Oanh'
             : parsed.familyName,
         currentUser: parsed.currentUser === 'Vợ' ? 'Vợ' : 'Chồng',
-        funds: parsed.funds,
+        funds: ensureOpeningBalances(parsed.funds, parsed.transactions),
         categories: parsed.categories,
         transactions: parsed.transactions,
         goals: parsed.goals,
@@ -589,7 +609,10 @@ export function useFinanceStore() {
   const resetDemoData = useCallback(() => {
     const seed = createSeedData();
     setDeletedTxIds([]);
-    setData(seed);
+    setData({
+      ...seed,
+      funds: ensureOpeningBalances(seed.funds, seed.transactions),
+    });
   }, []);
 
   const startBlankLedger = useCallback((forcedTs?: number): number => {
@@ -649,16 +672,17 @@ export function useFinanceStore() {
         );
 
         // 1. Hợp nhất (hoặc thay dữ liệu mẫu bằng) quỹ / ví từ Bot
-        const nextFunds = replaceNow ? [...payload.funds] : [...prev.funds];
+        const baseFunds = ensureOpeningBalances(prev.funds, prev.transactions);
+        const nextFundsBase = replaceNow
+          ? payload.funds.map((bf) => ({ ...bf, openingBalance: 0 }))
+          : [...baseFunds];
         if (!replaceNow) {
           payload.funds.forEach((bf) => {
-            const idx = nextFunds.findIndex(
+            const idx = nextFundsBase.findIndex(
               (f) => f.id === bf.id || f.name.toLowerCase() === bf.name.toLowerCase()
             );
-            if (idx !== -1) {
-              nextFunds[idx] = { ...nextFunds[idx], balance: bf.balance };
-            } else {
-              nextFunds.push(bf);
+            if (idx === -1) {
+              nextFundsBase.push({ ...bf, openingBalance: 0 });
             }
           });
         }
@@ -685,7 +709,8 @@ export function useFinanceStore() {
               existing.amount !== bt.amount ||
               existing.title !== bt.title ||
               existing.who !== bt.who ||
-              existing.type !== bt.type;
+              existing.type !== bt.type ||
+              existing.investDirection !== bt.investDirection;
             if (botNewer && contentChanged) {
               existingMap.set(bt.id, { ...existing, ...bt });
             }
@@ -695,6 +720,8 @@ export function useFinanceStore() {
         const nextTransactions = Array.from(existingMap.values()).sort(
           (a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id)
         );
+        // Luôn tính lại số dư từ openingBalance + toàn bộ giao dịch để không bao giờ bị lệch!
+        const nextFunds = recalculateFundBalances(nextFundsBase, nextTransactions);
 
         // 3. Tự động bổ sung danh mục mới nếu Bot gửi về danh mục chưa tồn tại
         const nextCategories = {

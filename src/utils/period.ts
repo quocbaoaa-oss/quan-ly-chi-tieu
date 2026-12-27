@@ -61,8 +61,8 @@ export function calcPctDelta(
   current: number,
   previous: number
 ): { pct: number; label: string } | null {
-  if (!previous || previous <= 0) return null;
-  const pct = Math.round(((current - previous) / previous) * 100);
+  if (!previous) return null;
+  const pct = Math.round(((current - previous) / Math.abs(previous)) * 100);
   const sign = pct > 0 ? '+' : '';
   return { pct, label: `${sign}${pct}%` };
 }
