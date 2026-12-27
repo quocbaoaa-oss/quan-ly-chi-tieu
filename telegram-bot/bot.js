@@ -260,7 +260,6 @@ async function broadcastToWebApp(extra = {}) {
       _v: 2,
       deviceId: 'telegram_bot_' + Date.now().toString(36),
       ts: DB.updatedAt,
-      clearedAt: DB.clearedAt || 0,
       familyCode: FAMILY_CODE,
       familyPin: FAMILY_PIN,
       users: DB.users,
@@ -304,14 +303,17 @@ async function pullFromWebApp() {
         if (!remote || remote._v !== 2 || String(remote.deviceId || '').startsWith('telegram_bot_')) {
           continue;
         }
-        const packetTs = Number(remote.clearedAt || remote.ts || 0);
+        const resetTs = Number(remote.clearedAt || remote.ts || 0);
+        const packetTs = Number(remote.ts || 0);
         // Nhận lệnh xóa trắng đồng bộ (_reset: true) từ WebApp
-        if (remote._reset === true && packetTs > (DB.clearedAt || 0)) {
-          DB.clearedAt = packetTs;
-          DB.transactions = [];
-          DB.deletedTxIds = [];
-          DB.wallets = DEFAULT_WALLETS.map((dw) => ({ ...dw, balance: 0, balanceUpdatedAt: packetTs }));
-          updated = true;
+        if (remote._reset === true) {
+          if (resetTs > (DB.clearedAt || 0)) {
+            DB.clearedAt = resetTs;
+            DB.transactions = [];
+            DB.deletedTxIds = [];
+            DB.wallets = DEFAULT_WALLETS.map((dw) => ({ ...dw, balance: 0, balanceUpdatedAt: resetTs }));
+            updated = true;
+          }
           continue;
         }
         if ((DB.clearedAt || 0) > 0 && packetTs <= DB.clearedAt) {

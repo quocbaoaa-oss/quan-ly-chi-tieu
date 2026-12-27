@@ -115,14 +115,15 @@ export function useBotSync({
       if (!payload || payload._v !== 2) return 0;
       if (payload.deviceId === currentDeviceId) return 0;
 
-      const packetTs = Number(payload.clearedAt || payload.ts || 0);
+      const resetTs = Number(payload.clearedAt || payload.ts || 0);
+      const packetTs = Number(payload.ts || 0);
 
       // Nhận lệnh xóa trắng đồng bộ từ Bot hoặc điện thoại còn lại
       if (payload._reset) {
-        if (packetTs > clearedAtRef.current) {
-          clearedAtRef.current = packetTs;
+        if (resetTs > clearedAtRef.current) {
+          clearedAtRef.current = resetTs;
           isDemoRef.current = false;
-          onRemoteResetRef.current?.(packetTs);
+          onRemoteResetRef.current?.(resetTs);
         }
         return 0;
       }
@@ -188,9 +189,12 @@ export function useBotSync({
           const decoded = await decryptBotE2EE(pkt, cfg.familyCode, cfg.familyPin);
           if (!decoded) continue;
           decodedCount++;
-          const packetTs = Number(decoded.clearedAt || decoded.ts || 0);
-          if (decoded._reset && packetTs > clearedAtRef.current) {
-            applyDecodedPayload(decoded, cfg.deviceId, false);
+          const resetTs = Number(decoded.clearedAt || decoded.ts || 0);
+          const packetTs = Number(decoded.ts || 0);
+          if (decoded._reset) {
+            if (resetTs > clearedAtRef.current) {
+              applyDecodedPayload(decoded, cfg.deviceId, false);
+            }
             continue;
           }
           if (clearedAtRef.current > 0 && packetTs <= clearedAtRef.current) {
