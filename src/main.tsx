@@ -19,7 +19,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 
   window.addEventListener('load', () => {
     navigator.serviceWorker
-      .register('./sw.js')
+      .register('./sw.js', { updateViaCache: 'none' })
       .then((reg) => {
         const notifyUpdate = () => {
           window.dispatchEvent(new CustomEvent('pwa-update-available', { detail: reg }));

@@ -413,7 +413,10 @@ export async function fetchBotEvents(
   topic: string,
   since: string
 ): Promise<unknown[]> {
-  const res = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}/json?poll=1&since=${encodeURIComponent(since)}`);
+  const res = await fetch(
+    `https://ntfy.sh/${encodeURIComponent(topic)}/json?poll=1&since=${encodeURIComponent(since)}`,
+    { cache: 'no-store' }
+  );
   if (!res.ok) {
     throw new Error(`ntfy.sh HTTP ${res.status}`);
   }
@@ -427,7 +430,7 @@ export async function fetchBotEvents(
       if (!ev || ev.event !== 'message') continue;
       let rawMsg = ev.message ?? '';
       if (ev.attachment?.url) {
-        const attRes = await fetch(ev.attachment.url);
+        const attRes = await fetch(ev.attachment.url, { cache: 'no-store' });
         if (attRes.ok) rawMsg = await attRes.text();
       }
       if (!rawMsg) continue;
