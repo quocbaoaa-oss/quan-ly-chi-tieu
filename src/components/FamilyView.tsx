@@ -4,10 +4,13 @@ import {
   ChevronRight,
   Download,
   FilePlus2,
+  KeyRound,
   Plus,
   RotateCcw,
+  ShieldAlert,
   Upload,
   Wallet,
+  X,
 } from 'lucide-react';
 import { FinanceData, FundOwner, MemberRole } from '../types/finance';
 import { exportTransactionsToCSV, formatPlainVND } from '../utils/format';
@@ -29,6 +32,12 @@ interface FamilyViewProps {
   onImportJSON: (file: File) => Promise<{ ok: boolean; message: string }>;
   onStartBlank: () => void;
   onResetDemo: () => void;
+  onVerifyBothPins: (husbandPin: string, wifePin: string) => { ok: boolean; error?: string };
+  onUpdateSpousePin: (
+    role: MemberRole,
+    oldPin: string,
+    newPin: string
+  ) => { ok: boolean; message: string };
 }
 
 export function FamilyView({
@@ -45,6 +54,8 @@ export function FamilyView({
   onImportJSON,
   onStartBlank,
   onResetDemo,
+  onVerifyBothPins,
+  onUpdateSpousePin,
 }: FamilyViewProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -54,6 +65,19 @@ export function FamilyView({
   const [fundBalance, setFundBalance] = useState('');
   const [editingName, setEditingName] = useState(false);
   const [familyNameDraft, setFamilyNameDraft] = useState(data.familyName);
+
+  // Modal xác nhận 2 mã PIN vợ chồng khi xóa trắng sổ
+  const [blankModalOpen, setBlankModalOpen] = useState(false);
+  const [husbandPinInput, setHusbandPinInput] = useState('');
+  const [wifePinInput, setWifePinInput] = useState('');
+  const [blankError, setBlankError] = useState<string | null>(null);
+
+  // Đổi mã xác nhận từng người
+  const [showPinManager, setShowPinManager] = useState(false);
+  const [pinRole, setPinRole] = useState<MemberRole>('Chồng');
+  const [oldPinInput, setOldPinInput] = useState('');
+  const [newPinInput, setNewPinInput] = useState('');
+  const [pinMsg, setPinMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const sharedFundName =
     data.funds.find((f) => f.owner === 'shared')?.name ?? 'Tài khoản Timo';
@@ -388,19 +412,6 @@ export function FamilyView({
           <button
             type="button"
             onClick={() => {
-              if (window.confirm('Tạo sổ trắng (số dư 0 ₫, xóa toàn bộ giao dịch mẫu hiện tại)?')) {
-                onStartBlank();
-                showToast('Đã tạo sổ trắng (0 ₫) — sẵn sàng nhập liệu thật!');
-              }
-            }}
-            className="col-span-2 py-2.5 px-3 rounded-xl bg-amber-50 text-amber-700 border border-amber-200 font-semibold flex items-center justify-center gap-1.5"
-          >
-            <FilePlus2 className="w-3.5 h-3.5" />
-            Sổ trắng (0 ₫)
-          </button>
-          <button
-            type="button"
-            onClick={() => {
               if (window.confirm('Đặt lại toàn bộ dữ liệu về dữ liệu mẫu ban đầu?')) {
                 onResetDemo();
                 showToast('Đã đặt lại dữ liệu mẫu.');
@@ -411,7 +422,103 @@ export function FamilyView({
             <RotateCcw className="w-3.5 h-3.5" />
             Dữ liệu mẫu
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setHusbandPinInput('');
+              setWifePinInput('');
+              setBlankError(null);
+              setBlankModalOpen(true);
+            }}
+            className="col-span-2 py-2.5 px-3 rounded-xl bg-amber-50 text-amber-700 border border-amber-200 font-semibold flex items-center justify-center gap-1.5"
+          >
+            <FilePlus2 className="w-3.5 h-3.5" />
+            Sổ trắng (0 ₫) — Cần mã 2 vợ chồng
+          </button>
         </div>
+
+        {/* Collapsible Spouse PIN Manager */}
+        <div className="pt-2 border-t border-slate-100 space-y-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setShowPinManager((v) => !v);
+              setPinMsg(null);
+            }}
+            className="w-full py-1.5 text-xs font-semibold text-slate-600 hover:text-emerald-600 flex items-center justify-center gap-1.5"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            {showPinManager ? 'Ẩn cài đặt mã xác nhận' : 'Đổi mã xác nhận Quốc Bảo / Hoàng Oanh'}
+          </button>
+          {showPinManager && (
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                {(['Chồng', 'Vợ'] as MemberRole[]).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => {
+                      setPinRole(r);
+                      setPinMsg(null);
+                    }}
+                    className={`py-1.5 rounded-lg border font-semibold ${
+                      pinRole === r
+                        ? r === 'Vợ'
+                          ? 'bg-rose-50 border-rose-300 text-rose-600'
+                          : 'bg-sky-50 border-sky-300 text-sky-600'
+                        : 'bg-white border-slate-200 text-slate-500'
+                    }`}
+                  >
+                    {r === 'Vợ' ? 'Hoàng Oanh (Vợ)' : 'Quốc Bảo (Chồng)'}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={oldPinInput}
+                  onChange={(e) => setOldPinInput(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Mã hiện tại..."
+                  className="px-3 py-2 rounded-lg bg-white border border-slate-200 tabular-nums"
+                />
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={newPinInput}
+                  onChange={(e) => setNewPinInput(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Mã mới (4-6 số)"
+                  className="px-3 py-2 rounded-lg bg-white border border-slate-200 tabular-nums"
+                />
+              </div>
+              {pinMsg && (
+                <p className={pinMsg.ok ? 'text-emerald-600 font-medium' : 'text-rose-500 font-medium'}>
+                  {pinMsg.text}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const res = onUpdateSpousePin(pinRole, oldPinInput, newPinInput);
+                  setPinMsg({ ok: res.ok, text: res.message });
+                  if (res.ok) {
+                    setOldPinInput('');
+                    setNewPinInput('');
+                  }
+                }}
+                className="w-full py-2 rounded-lg bg-slate-800 text-white font-semibold"
+              >
+                Lưu mã mới
+              </button>
+              <p className="text-slate-400">
+                Mã mặc định ban đầu: Quốc Bảo <code>2611</code> · Hoàng Oanh <code>8686</code>.
+              </p>
+            </div>
+          )}
+        </div>
+
         <input
           ref={fileRef}
           type="file"
@@ -420,6 +527,115 @@ export function FamilyView({
           className="hidden"
         />
       </div>
+
+      {/* Modal xác nhận 2 mã PIN vợ chồng trước khi xóa trắng sổ */}
+      {blankModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setBlankModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl bg-white shadow-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-2xl bg-rose-50 text-rose-500 flex items-center justify-center shrink-0">
+                  <ShieldAlert className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-slate-800">
+                    Xác nhận xóa trắng sổ (0 ₫)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Cần đồng ý bằng mã PIN của cả 2 vợ chồng
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBlankModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+                aria-label="Đóng"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="font-semibold text-sky-700 block mb-1">
+                  Mã xác nhận Quốc Bảo (Chồng)
+                </label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={husbandPinInput}
+                  onChange={(e) => {
+                    setHusbandPinInput(e.target.value.replace(/\D/g, ''));
+                    setBlankError(null);
+                  }}
+                  placeholder="Nhập mã của Quốc Bảo..."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-sky-50/50 border border-sky-200 text-slate-800 tracking-widest font-bold tabular-nums focus:outline-none focus:border-sky-400"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-rose-700 block mb-1">
+                  Mã xác nhận Hoàng Oanh (Vợ)
+                </label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={wifePinInput}
+                  onChange={(e) => {
+                    setWifePinInput(e.target.value.replace(/\D/g, ''));
+                    setBlankError(null);
+                  }}
+                  placeholder="Nhập mã của Hoàng Oanh..."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-rose-50/50 border border-rose-200 text-slate-800 tracking-widest font-bold tabular-nums focus:outline-none focus:border-rose-400"
+                />
+              </div>
+              {blankError && (
+                <p className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 font-medium">
+                  {blankError}
+                </p>
+              )}
+              <p className="text-slate-400">
+                Mặc định: Quốc Bảo <code>2611</code> · Hoàng Oanh <code>8686</code>. Thao tác này sẽ
+                xóa toàn bộ giao dịch hiện tại trên thiết bị và đặt số dư 4 tài khoản về 0 ₫.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setBlankModalOpen(false)}
+                className="py-2.5 rounded-xl bg-slate-100 text-slate-600 font-semibold"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const res = onVerifyBothPins(husbandPinInput, wifePinInput);
+                  if (!res.ok) {
+                    setBlankError(res.error ?? 'Mã xác nhận chưa đúng.');
+                    return;
+                  }
+                  onStartBlank();
+                  setBlankModalOpen(false);
+                  showToast('Đã xác nhận 2 vợ chồng & xóa trắng sổ (0 ₫)!');
+                }}
+                className="py-2.5 rounded-xl bg-gradient-to-r from-rose-500 to-orange-500 text-white font-semibold shadow-sm"
+              >
+                Xác nhận xóa trắng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

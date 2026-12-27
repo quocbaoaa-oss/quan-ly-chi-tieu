@@ -15,6 +15,39 @@ import { getTodayISO } from '../utils/period';
 
 const STORAGE_KEY = 'qlct_family_pwa_v1';
 const DELETED_IDS_KEY = 'qlct_deleted_tx_ids_v1';
+const SPOUSE_PINS_KEY = 'qlct_spouse_pins_v1';
+
+export interface SpousePins {
+  husbandPin: string;
+  wifePin: string;
+}
+
+const DEFAULT_SPOUSE_PINS: SpousePins = {
+  husbandPin: '2611',
+  wifePin: '8686',
+};
+
+function loadSpousePins(): SpousePins {
+  try {
+    const raw = localStorage.getItem(SPOUSE_PINS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<SpousePins>;
+      return {
+        husbandPin:
+          typeof parsed.husbandPin === 'string' && parsed.husbandPin.length >= 4
+            ? parsed.husbandPin
+            : DEFAULT_SPOUSE_PINS.husbandPin,
+        wifePin:
+          typeof parsed.wifePin === 'string' && parsed.wifePin.length >= 4
+            ? parsed.wifePin
+            : DEFAULT_SPOUSE_PINS.wifePin,
+      };
+    }
+  } catch {
+    // Fallback
+  }
+  return { ...DEFAULT_SPOUSE_PINS };
+}
 
 function loadDeletedIds(): string[] {
   try {
@@ -103,9 +136,66 @@ function toSignedAmount(payload: TransactionPayload): number {
 export function useFinanceStore() {
   const [data, setData] = useState<FinanceData>(loadInitialData);
   const [deletedTxIds, setDeletedTxIds] = useState<string[]>(loadDeletedIds);
+  const [spousePins, setSpousePins] = useState<SpousePins>(loadSpousePins);
   const [localMutationVersion, setLocalMutationVersion] = useState(0);
   const dataRef = useRef<FinanceData>(data);
   dataRef.current = data;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPOUSE_PINS_KEY, JSON.stringify(spousePins));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [spousePins]);
+
+  const verifyBothPins = useCallback(
+    (husbandInput: string, wifeInput: string): { ok: boolean; error?: string } => {
+      const h = husbandInput.trim();
+      const w = wifeInput.trim();
+      if (!h || !w) {
+        return { ok: false, error: 'Vui lòng nhập đầy đủ mã xác nhận của cả 2 vợ chồng.' };
+      }
+      const hOk = h === spousePins.husbandPin;
+      const wOk = w === spousePins.wifePin;
+      if (!hOk && !wOk) {
+        return { ok: false, error: 'Cả 2 mã xác nhận đều chưa đúng.' };
+      }
+      if (!hOk) {
+        return { ok: false, error: 'Mã xác nhận của Quốc Bảo (Chồng) chưa đúng.' };
+      }
+      if (!wOk) {
+        return { ok: false, error: 'Mã xác nhận của Hoàng Oanh (Vợ) chưa đúng.' };
+      }
+      return { ok: true };
+    },
+    [spousePins]
+  );
+
+  const updateSpousePin = useCallback(
+    (
+      role: MemberRole,
+      oldPin: string,
+      newPin: string
+    ): { ok: boolean; message: string } => {
+      const current = role === 'Vợ' ? spousePins.wifePin : spousePins.husbandPin;
+      if (oldPin.trim() !== current) {
+        return { ok: false, message: `Mã hiện tại của ${role} chưa đúng.` };
+      }
+      const cleaned = newPin.trim();
+      if (!/^\d{4,6}$/.test(cleaned)) {
+        return { ok: false, message: 'Mã mới phải gồm từ 4 đến 6 chữ số.' };
+      }
+      setSpousePins((prev) =>
+        role === 'Vợ' ? { ...prev, wifePin: cleaned } : { ...prev, husbandPin: cleaned }
+      );
+      return {
+        ok: true,
+        message: `Đã đổi mã xác nhận cho ${role === 'Vợ' ? 'Hoàng Oanh (Vợ)' : 'Quốc Bảo (Chồng)'}!`,
+      };
+    },
+    [spousePins]
+  );
 
   useEffect(() => {
     try {
@@ -642,5 +732,7 @@ export function useFinanceStore() {
     startBlankLedger,
     replaceAllData,
     mergeFromBot,
+    verifyBothPins,
+    updateSpousePin,
   };
 }

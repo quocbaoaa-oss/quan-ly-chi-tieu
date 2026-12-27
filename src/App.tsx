@@ -297,6 +297,8 @@ export default function App() {
               onImportJSON={store.importJSON}
               onStartBlank={store.startBlankLedger}
               onResetDemo={store.resetDemoData}
+              onVerifyBothPins={store.verifyBothPins}
+              onUpdateSpousePin={store.updateSpousePin}
             />
           )}
 
