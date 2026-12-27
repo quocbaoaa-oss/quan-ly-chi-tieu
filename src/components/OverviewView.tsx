@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Bot, Eye, EyeOff, RefreshCw, X } from 'lucide-react';
 import {
   CategoryGroup,
@@ -35,6 +35,7 @@ interface OverviewViewProps {
   botStatus?: 'disconnected' | 'syncing' | 'connected' | 'error';
   onQuickSyncBot?: () => void;
   onSelectAccount: (accountId: string) => void;
+  onOpenAccountDetail: (accountId: string) => void;
   onShiftPeriod: (delta: number) => void;
   onPeriodModeChange: (mode: PeriodMode) => void;
   onToggleHideBalance: () => void;
@@ -52,6 +53,7 @@ export function OverviewView({
   botStatus = 'disconnected',
   onQuickSyncBot,
   onSelectAccount,
+  onOpenAccountDetail,
   onShiftPeriod,
   onPeriodModeChange,
   onToggleHideBalance,
@@ -61,6 +63,19 @@ export function OverviewView({
 }: OverviewViewProps) {
   const [metric, setMetric] = useState<CategoryGroup>('expense');
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const lastTapRef = useRef<{ id: string; ts: number }>({ id: '', ts: 0 });
+
+  const handleAccountTap = (accountId: string) => {
+    const now = Date.now();
+    if (lastTapRef.current.id === accountId && now - lastTapRef.current.ts <= 350) {
+      lastTapRef.current = { id: '', ts: 0 };
+      onSelectAccount(accountId);
+      onOpenAccountDetail(accountId);
+      return;
+    }
+    lastTapRef.current = { id: accountId, ts: now };
+    onSelectAccount(selectedAccountId === accountId ? 'all' : accountId);
+  };
 
   useEffect(() => {
     setSelectedCategory(null);
@@ -313,8 +328,9 @@ export function OverviewView({
             <button
               key={f.id}
               type="button"
-              onClick={() => onSelectAccount(active ? 'all' : f.id)}
-              className={`px-3 py-2 rounded-xl whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 border ${
+              onClick={() => handleAccountTap(f.id)}
+              title="Chạm 1 lần để lọc · Nháy đúp để xem toàn bộ thu chi"
+              className={`px-3 py-2 rounded-xl whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 border touch-manipulation ${
                 active
                   ? 'bg-white text-slate-900 border-emerald-500 ring-1 ring-emerald-500/40 font-semibold shadow-sm'
                   : 'bg-white text-slate-600 border-slate-200 hover:border-emerald-300'
@@ -361,8 +377,9 @@ export function OverviewView({
               <button
                 key={f.id}
                 type="button"
-                onClick={() => onSelectAccount(active ? 'all' : f.id)}
-                className={`px-3 py-2 rounded-xl text-left backdrop-blur-sm transition-all ${
+                onClick={() => handleAccountTap(f.id)}
+                title="Chạm 1 lần để lọc · Nháy đúp để xem toàn bộ thu chi"
+                className={`px-3 py-2 rounded-xl text-left backdrop-blur-sm transition-all touch-manipulation ${
                   active
                     ? 'bg-white text-slate-900 shadow-sm ring-2 ring-white/80'
                     : 'bg-white/15 hover:bg-white/25 text-white'
@@ -383,6 +400,9 @@ export function OverviewView({
             );
           })}
         </div>
+        <p className="text-xs text-emerald-50/80">
+          Chạm 1 lần để lọc · <strong>Nháy đúp vào tài khoản</strong> để xem toàn bộ thu chi chi tiết.
+        </p>
       </div>
 
       {/* 2. Compact 3-tile summary (Thu | Chi | Đầu tư) */}

@@ -23,6 +23,7 @@ import { PlanView } from './components/PlanView';
 import { FamilyView } from './components/FamilyView';
 import { CategoriesView } from './components/CategoriesView';
 import { TransactionModal } from './components/TransactionModal';
+import { AccountDetailModal } from './components/AccountDetailModal';
 
 const NAV_ITEMS: { key: AppTab; label: string; icon: typeof Home }[] = [
   { key: 'overview', label: 'Tổng quan', icon: Home },
@@ -75,6 +76,7 @@ export default function App() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [modalDefaultDate, setModalDefaultDate] = useState<string | null>(null);
+  const [detailAccountId, setDetailAccountId] = useState<string | null>(null);
   const [updateReg, setUpdateReg] = useState<ServiceWorkerRegistration | null>(null);
 
   useEffect(() => {
@@ -229,6 +231,7 @@ export default function App() {
                 void bot.pullFromBot('24h').then((r) => showGlobalToast(r.message));
               }}
               onSelectAccount={setSelectedAccountId}
+              onOpenAccountDetail={setDetailAccountId}
               onShiftPeriod={handleShiftPeriod}
               onPeriodModeChange={setPeriodMode}
               onToggleHideBalance={() => setHideBalance((v) => !v)}
@@ -301,6 +304,7 @@ export default function App() {
               onSettle={store.settleReimbursements}
               onOpenCategories={() => openCategories('expense')}
               onAddFund={store.addFund}
+              onOpenAccountDetail={setDetailAccountId}
               onSetFamilyName={store.setFamilyName}
               onExportJSON={store.exportJSON}
               onImportJSON={store.importJSON}
@@ -376,6 +380,18 @@ export default function App() {
           );
         })}
       </nav>
+
+      {/* Account Detail Full Ledger Modal (Double-click / Double-tap) */}
+      <AccountDetailModal
+        fund={store.data.funds.find((f) => f.id === detailAccountId) ?? null}
+        transactions={store.data.transactions}
+        funds={store.data.funds}
+        selectedMonth={selectedMonth}
+        periodMode={periodMode}
+        hideBalance={hideBalance}
+        onClose={() => setDetailAccountId(null)}
+        onEditTx={openEditTx}
+      />
 
       {/* Quick Add / Edit Modal */}
       <TransactionModal

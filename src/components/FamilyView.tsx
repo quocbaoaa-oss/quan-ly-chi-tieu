@@ -31,6 +31,7 @@ interface FamilyViewProps {
   onSettle: (who: MemberRole) => void;
   onOpenCategories: () => void;
   onAddFund: (payload: { name: string; owner: FundOwner; balance: number }) => void;
+  onOpenAccountDetail: (accountId: string) => void;
   onSetFamilyName: (name: string) => void;
   onExportJSON: () => void;
   onImportJSON: (file: File) => Promise<{ ok: boolean; message: string }>;
@@ -54,6 +55,7 @@ export function FamilyView({
   onSettle,
   onOpenCategories,
   onAddFund,
+  onOpenAccountDetail,
   onSetFamilyName,
   onExportJSON,
   onImportJSON,
@@ -64,6 +66,16 @@ export function FamilyView({
   onUpdateSpousePin,
 }: FamilyViewProps) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const lastFundTapRef = useRef<{ id: string; ts: number }>({ id: '', ts: 0 });
+  const handleFundTap = (fundId: string) => {
+    const now = Date.now();
+    if (lastFundTapRef.current.id === fundId && now - lastFundTapRef.current.ts <= 350) {
+      lastFundTapRef.current = { id: '', ts: 0 };
+      onOpenAccountDetail(fundId);
+      return;
+    }
+    lastFundTapRef.current = { id: fundId, ts: now };
+  };
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [showAddFund, setShowAddFund] = useState(false);
   const [fundName, setFundName] = useState('');
@@ -350,7 +362,13 @@ export function FamilyView({
 
         <div className="divide-y divide-slate-100">
           {data.funds.map((f) => (
-            <div key={f.id} className="py-2.5 flex items-center justify-between text-xs">
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => handleFundTap(f.id)}
+              title="Nháy đúp để xem toàn bộ thu chi của ví"
+              className="w-full py-2.5 px-1.5 -mx-1.5 rounded-xl hover:bg-slate-50 flex items-center justify-between text-xs text-left transition-colors touch-manipulation"
+            >
               <div>
                 <p className="font-semibold text-slate-800">{f.name}</p>
                 <p className="text-slate-400">
@@ -364,9 +382,10 @@ export function FamilyView({
               <span className="font-bold tabular-nums text-slate-700">
                 {formatPlainVND(f.balance, hideBalance)}
               </span>
-            </div>
+            </button>
           ))}
         </div>
+        <p className="text-xs text-slate-400">Nháy đúp vào ví để xem sổ thu chi chi tiết.</p>
       </div>
 
       {/* Data Tools (Export / Backup / Reset) */}
