@@ -408,6 +408,7 @@ export function useFinanceStore() {
           ],
         },
       }));
+      setLocalMutationVersion((v) => v + 1);
     },
     []
   );
@@ -447,6 +448,7 @@ export function useFinanceStore() {
           transactions: nextTransactions,
         };
       });
+      setLocalMutationVersion((v) => v + 1);
     },
     []
   );
@@ -461,6 +463,7 @@ export function useFinanceStore() {
         ),
       },
     }));
+    setLocalMutationVersion((v) => v + 1);
   }, []);
 
   const deleteCategory = useCallback((group: CategoryGroup, id: string) => {
@@ -471,6 +474,7 @@ export function useFinanceStore() {
         [group]: prev.categories[group].filter((c) => c.id !== id),
       },
     }));
+    setLocalMutationVersion((v) => v + 1);
   }, []);
 
   const addGoal = useCallback(

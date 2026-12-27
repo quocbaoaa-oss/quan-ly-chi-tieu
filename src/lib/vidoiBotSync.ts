@@ -44,6 +44,12 @@ export interface BotPayloadV2 {
     her?: { name: string; color: string; role: string };
   };
   wallets: BotWallet[];
+  categories?: {
+    income: string[];
+    expense: string[];
+    invest: string[];
+  };
+  categoriesUpdatedAt?: number;
   deletedTxIds: (string | number)[];
   transactions: BotTransaction[];
 }

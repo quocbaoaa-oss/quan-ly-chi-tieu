@@ -310,6 +310,63 @@ const DB_FILE = path.join(DATA_DIR, 'database.json');
 let DB = null;
 const pendingBills = new Map(); // msgKey -> bill preview
 
+const DEFAULT_BOT_CATEGORIES = {
+  income: ['Lương Chồng', 'Lương Vợ', 'Thưởng', 'Thu nhập thụ động', 'Thu khác'],
+  expense: ['Ăn uống', 'Đi chợ', 'Hóa đơn', 'Di chuyển', 'Con cái', 'Cá nhân'],
+  invest: ['Tiết kiệm có kỳ hạn', 'Chứng khoán / ETF', 'Vàng tích lũy', 'Quỹ mở'],
+};
+
+function cleanCategoryList(list, fallback) {
+  if (!Array.isArray(list)) return [...fallback];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const name = String(item || '').trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(name);
+  }
+  return out;
+}
+
+function ensureCategories(db) {
+  if (!db.categories || typeof db.categories !== 'object') {
+    db.categories = {
+      income: [...DEFAULT_BOT_CATEGORIES.income],
+      expense: [...DEFAULT_BOT_CATEGORIES.expense],
+      invest: [...DEFAULT_BOT_CATEGORIES.invest],
+    };
+  } else {
+    db.categories.income = cleanCategoryList(db.categories.income, DEFAULT_BOT_CATEGORIES.income);
+    db.categories.expense = cleanCategoryList(db.categories.expense, DEFAULT_BOT_CATEGORIES.expense);
+    db.categories.invest = cleanCategoryList(db.categories.invest, DEFAULT_BOT_CATEGORIES.invest);
+  }
+  if (!Number.isFinite(Number(db.categoriesUpdatedAt))) {
+    db.categoriesUpdatedAt = 0;
+  }
+  return db;
+}
+
+function syncCategoriesFromRemote(db, remote) {
+  if (!remote || !remote.categories || typeof remote.categories !== 'object') {
+    return false;
+  }
+  const remoteTs = Number(remote.categoriesUpdatedAt || remote.ts || 0);
+  if (remoteTs < (db.categoriesUpdatedAt || 0)) {
+    return false;
+  }
+  ensureCategories(db);
+  db.categories = {
+    income: cleanCategoryList(remote.categories.income, db.categories.income),
+    expense: cleanCategoryList(remote.categories.expense, db.categories.expense),
+    invest: cleanCategoryList(remote.categories.invest, db.categories.invest),
+  };
+  db.categoriesUpdatedAt = remoteTs;
+  return true;
+}
+
 function ensureWallets(db) {
   if (!Array.isArray(db.wallets)) db.wallets = [];
   DEFAULT_WALLETS.forEach((dw) => {
@@ -317,7 +374,7 @@ function ensureWallets(db) {
       db.wallets.push({ ...dw });
     }
   });
-  return db;
+  return ensureCategories(db);
 }
 
 function loadDB() {
@@ -475,6 +532,9 @@ async function pullFromWebApp() {
             }
           });
         }
+        if (syncCategoriesFromRemote(DB, remote)) {
+          updated = true;
+        }
       } catch {
         // Ignore bad event
       }
@@ -569,6 +629,10 @@ async function analyzeBankScreenshot(imageBase64, mimeType, caption, senderRole)
     throw new Error('Chưa cấu hình GEMINI_API_KEY trong file .env');
   }
   const now = new Date();
+  const activeCats = ensureCategories(DB || {}).categories;
+  const allCatList = Array.from(
+    new Set([...activeCats.income, ...activeCats.expense, ...activeCats.invest])
+  ).join(' | ');
   const prompt = `Bạn là trợ lý kế toán gia đình. Hãy đọc ảnh chụp màn hình BIẾN ĐỘNG SỐ DƯ hoặc HÓA ĐƠN ngân hàng Việt Nam (MB Bank, Timo/BVBank, Thẻ tín dụng).
 Trả về ĐÚNG JSON thuần (không markdown), theo schema sau:
 {
@@ -579,7 +643,7 @@ Trả về ĐÚNG JSON thuần (không markdown), theo schema sau:
       "kind": "e hoặc i (e = trừ tiền/chi tiêu, i = cộng tiền/thu nhập)",
       "amount": 150000,
       "title": "Mô tả ngắn gọn nơi chi/người gửi",
-      "category": "Ăn uống | Đi chợ | Hóa đơn | Di chuyển | Con cái | Cá nhân | Lương | Thưởng | Tiết kiệm có kỳ hạn",
+      "category": "${allCatList}",
       "day": ${now.getDate()},
       "month": ${now.getMonth() + 1},
       "year": ${now.getFullYear()},
@@ -714,36 +778,23 @@ function buildPreviewText(bill) {
   return lines.join('\n');
 }
 
-const EXPENSE_CATEGORIES = [
-  'Ăn uống',
-  'Đi chợ',
-  'Hóa đơn',
-  'Di chuyển',
-  'Con cái',
-  'Cá nhân',
-  'Tiết kiệm có kỳ hạn',
-  'Chứng khoán / ETF',
-  'Vàng tích lũy',
-  'Quỹ mở',
-];
+function getCategoriesForItem(item, who, db = DB) {
+  const cats = (db && db.categories) || DEFAULT_BOT_CATEGORIES;
+  const incomeList = Array.isArray(cats.income) ? cats.income : DEFAULT_BOT_CATEGORIES.income;
+  const expenseList = Array.isArray(cats.expense) ? cats.expense : DEFAULT_BOT_CATEGORIES.expense;
+  const investList = Array.isArray(cats.invest) ? cats.invest : DEFAULT_BOT_CATEGORIES.invest;
 
-function getCategoriesForItem(item, who) {
   if (item && item.kind === 'i') {
     const primarySalary = who === 'her' ? 'Lương Vợ' : 'Lương Chồng';
     const otherSalary = who === 'her' ? 'Lương Chồng' : 'Lương Vợ';
-    return [
-      primarySalary,
-      otherSalary,
-      'Thưởng',
-      'Thu nhập thụ động',
-      'Thu khác',
-      'Tiết kiệm có kỳ hạn',
-      'Chứng khoán / ETF',
-      'Vàng tích lũy',
-      'Quỹ mở',
+    const orderedIncome = [
+      ...incomeList.filter((c) => c === primarySalary),
+      ...incomeList.filter((c) => c === otherSalary),
+      ...incomeList.filter((c) => c !== primarySalary && c !== otherSalary),
     ];
+    return cleanCategoryList([...orderedIncome, ...investList], DEFAULT_BOT_CATEGORIES.income);
   }
-  return EXPENSE_CATEGORIES;
+  return cleanCategoryList([...expenseList, ...investList], DEFAULT_BOT_CATEGORIES.expense);
 }
 
 function buildPreviewKeyboard(billKey, curWallet, itemCount = 0) {
@@ -1069,6 +1120,23 @@ async function handleUpdate(update) {
     return;
   }
 
+  if (text.startsWith('/danhmuc')) {
+    await pullFromWebApp();
+    ensureCategories(DB);
+    const inc = DB.categories.income.join(', ') || '(trống)';
+    const exp = DB.categories.expense.join(', ') || '(trống)';
+    const inv = DB.categories.invest.join(', ') || '(trống)';
+    return tg('sendMessage', {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text:
+        `🏷 <b>Danh mục đang đồng bộ từ WebApp</b>\n\n` +
+        `💚 <b>Thu:</b> ${inc}\n\n` +
+        `❤️ <b>Chi:</b> ${exp}\n\n` +
+        `💙 <b>Đầu tư:</b> ${inv}`,
+    });
+  }
+
   if (text.startsWith('/dedup')) {
     await pullFromWebApp();
     const { unique, removed } = deduplicateTransactions(DB.transactions);
@@ -1238,10 +1306,12 @@ async function main() {
 // Export helpers để kiểm thử tự động
 module.exports = {
   DEFAULT_WALLETS,
+  DEFAULT_BOT_CATEGORIES,
   hashSecretTopic,
   detectRoleFromTelegramUser,
   resolveWalletFromContext,
   normalizeCategoryByRole,
+  syncCategoriesFromRemote,
   getCategoriesForItem,
   buildCategoryPickerKeyboard,
   findDuplicateTx,

@@ -265,6 +265,12 @@ export function useBotSync({
             her: { name: 'Hoàng Oanh', color: '#EC4899', role: 'Vợ' },
           },
           wallets: data.funds.map((f) => fundToBotWallet(f, nowTs)),
+          categories: {
+            income: data.categories.income.filter((c) => c.active).map((c) => c.name.trim()).filter(Boolean),
+            expense: data.categories.expense.filter((c) => c.active).map((c) => c.name.trim()).filter(Boolean),
+            invest: data.categories.invest.filter((c) => c.active).map((c) => c.name.trim()).filter(Boolean),
+          },
+          categoriesUpdatedAt: nowTs,
           deletedTxIds: deletedTxIds.slice(-200),
           transactions: data.transactions
             .slice(0, 100)
