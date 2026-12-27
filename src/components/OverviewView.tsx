@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bot, Eye, EyeOff } from 'lucide-react';
+import { Bot, Eye, EyeOff, RefreshCw } from 'lucide-react';
 import {
   CategoryGroup,
   FinanceData,
@@ -29,8 +29,8 @@ interface OverviewViewProps {
   periodMode: PeriodMode;
   selectedMonth: string;
   hideBalance: boolean;
-  botOnline?: boolean;
-  onOpenBotSettings?: () => void;
+  botStatus?: 'disconnected' | 'syncing' | 'connected' | 'error';
+  onQuickSyncBot?: () => void;
   onScopeChange: (scope: ScopeMode) => void;
   onShiftPeriod: (delta: number) => void;
   onPeriodModeChange: (mode: PeriodMode) => void;
@@ -46,8 +46,8 @@ export function OverviewView({
   periodMode,
   selectedMonth,
   hideBalance,
-  botOnline = false,
-  onOpenBotSettings,
+  botStatus = 'disconnected',
+  onQuickSyncBot,
   onScopeChange,
   onShiftPeriod,
   onPeriodModeChange,
@@ -210,15 +210,37 @@ export function OverviewView({
           </div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-          {botOnline && onOpenBotSettings && (
+          {onQuickSyncBot && (
             <button
               type="button"
-              onClick={onOpenBotSettings}
-              className="px-2 py-1.5 rounded-full bg-indigo-50 text-indigo-600 border border-indigo-200 text-xs font-semibold flex items-center gap-1"
-              title="Bot Ví Đôi đang đồng bộ Real-time"
+              onClick={onQuickSyncBot}
+              className={`px-2 py-1.5 rounded-full border text-xs font-semibold flex items-center gap-1 transition-colors ${
+                botStatus === 'connected'
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : botStatus === 'syncing'
+                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                    : botStatus === 'error'
+                      ? 'bg-rose-50 text-rose-600 border-rose-200'
+                      : 'bg-slate-100 text-slate-500 border-slate-200'
+              }`}
+              title="Chạm để đồng bộ nhanh từ Bot Ví Đôi"
             >
-              <Bot className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Bot Online</span>
+              {botStatus === 'syncing' ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Bot className="w-3.5 h-3.5" />
+              )}
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  botStatus === 'connected'
+                    ? 'bg-emerald-500'
+                    : botStatus === 'syncing'
+                      ? 'bg-amber-500'
+                      : botStatus === 'error'
+                        ? 'bg-rose-500'
+                        : 'bg-slate-400'
+                }`}
+              />
             </button>
           )}
           <button

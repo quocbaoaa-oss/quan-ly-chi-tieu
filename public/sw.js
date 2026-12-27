@@ -1,4 +1,4 @@
-const CACHE_NAME = 'qlct-family-pwa-v2';
+const CACHE_NAME = 'qlct-family-pwa-v3';
 const STATIC_ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {

@@ -13,7 +13,7 @@ import {
   publishToBot,
 } from '../lib/vidoiBotSync';
 
-const BOT_CFG_KEY = 'qlct_vidoi_bot_cfg_v1';
+const BOT_CFG_KEY = 'qlct_vidoi_bot_cfg_v2';
 
 export type BotSyncStatus = 'disconnected' | 'syncing' | 'connected' | 'error';
 
@@ -27,6 +27,7 @@ export interface BotConfig {
 interface BotSyncResult {
   ok: boolean;
   message: string;
+  mergedCount?: number;
 }
 
 function loadBotConfig(): BotConfig {
@@ -36,7 +37,7 @@ function loadBotConfig(): BotConfig {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<BotConfig>;
       return {
-        enabled: Boolean(parsed.enabled),
+        enabled: parsed.enabled !== false,
         familyCode: (parsed.familyCode || 'BO8686').toUpperCase(),
         familyPin: parsed.familyPin || '2611',
         deviceId: parsed.deviceId || defaultDeviceId,
@@ -46,7 +47,7 @@ function loadBotConfig(): BotConfig {
     // Fallback
   }
   return {
-    enabled: false,
+    enabled: true,
     familyCode: 'BO8686',
     familyPin: '2611',
     deviceId: defaultDeviceId,
@@ -54,6 +55,7 @@ function loadBotConfig(): BotConfig {
 }
 
 interface UseBotSyncOptions {
+  isDemoData?: boolean;
   onMerge: (
     payload: {
       funds: FundItem[];
@@ -62,9 +64,10 @@ interface UseBotSyncOptions {
     },
     options?: { replaceDemo?: boolean }
   ) => number;
+  onNewData?: (count: number) => void;
 }
 
-export function useBotSync({ onMerge }: UseBotSyncOptions) {
+export function useBotSync({ isDemoData = false, onMerge, onNewData }: UseBotSyncOptions) {
   const [config, setConfig] = useState<BotConfig>(loadBotConfig);
   const [status, setStatus] = useState<BotSyncStatus>(
     config.enabled ? 'syncing' : 'disconnected'
@@ -72,8 +75,14 @@ export function useBotSync({ onMerge }: UseBotSyncOptions) {
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
   const [syncedCount, setSyncedCount] = useState(0);
+
   const onMergeRef = useRef(onMerge);
   onMergeRef.current = onMerge;
+  const onNewDataRef = useRef(onNewData);
+  onNewDataRef.current = onNewData;
+  const isDemoRef = useRef(isDemoData);
+  isDemoRef.current = isDemoData;
+  const pullingRef = useRef(false);
 
   useEffect(() => {
     try {
@@ -108,11 +117,19 @@ export function useBotSync({ onMerge }: UseBotSyncOptions) {
         ? payload.deletedTxIds.map(String)
         : [];
 
+      const shouldReplace = Boolean(
+        replaceDemo && (funds.length > 0 || transactions.length > 0)
+      );
       const added = onMergeRef.current(
         { funds, transactions, deletedTxIds },
-        { replaceDemo }
+        { replaceDemo: shouldReplace }
       );
-      if (added > 0) setSyncedCount((prev) => prev + added);
+      if (shouldReplace) {
+        isDemoRef.current = false;
+      }
+      if (added > 0) {
+        setSyncedCount((prev) => prev + added);
+      }
       return added;
     },
     []
@@ -122,11 +139,15 @@ export function useBotSync({ onMerge }: UseBotSyncOptions) {
     async (
       since = '24h',
       overrideCfg?: BotConfig,
-      options?: { replaceDemo?: boolean }
+      options?: { replaceDemo?: boolean; silent?: boolean }
     ): Promise<BotSyncResult> => {
+      if (pullingRef.current && !overrideCfg) {
+        return { ok: true, message: 'Đang đồng bộ...', mergedCount: 0 };
+      }
+      pullingRef.current = true;
       const cfg = overrideCfg ?? config;
       const targetTopic = getBotCloudTopic(cfg.familyCode, cfg.familyPin);
-      setStatus('syncing');
+      if (!options?.silent) setStatus('syncing');
       setLastError(null);
       try {
         const packets = await fetchBotEvents(targetTopic, since);
@@ -137,32 +158,41 @@ export function useBotSync({ onMerge }: UseBotSyncOptions) {
           const decoded = await decryptBotE2EE(pkt, cfg.familyCode, cfg.familyPin);
           if (!decoded) continue;
           decodedCount++;
-          mergedTotal += applyDecodedPayload(
-            decoded,
-            cfg.deviceId,
-            Boolean(options?.replaceDemo && decodedCount === 1)
-          );
+          const replaceNow =
+            decodedCount === 1 &&
+            Boolean(options?.replaceDemo ?? isDemoRef.current);
+          mergedTotal += applyDecodedPayload(decoded, cfg.deviceId, replaceNow);
         }
 
         setStatus('connected');
         setLastSyncedAt(
           new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
         );
+        if (mergedTotal > 0) {
+          onNewDataRef.current?.(mergedTotal);
+        }
         if (decodedCount === 0) {
-          return { ok: true, message: 'Đã kết nối kênh Bot — chưa có gói tin mới trong 24h.' };
+          return {
+            ok: true,
+            message: 'Đã kết nối kênh Bot — chưa có gói tin mới trong 24h.',
+            mergedCount: 0,
+          };
         }
         return {
           ok: true,
+          mergedCount: mergedTotal,
           message:
             mergedTotal > 0
-              ? `Đã đồng bộ thêm ${mergedTotal} giao dịch từ Bot!`
+              ? `Đã đồng bộ ${mergedTotal} giao dịch từ Bot Ví Đôi!`
               : 'Dữ liệu đã khớp với Bot (không có giao dịch mới).',
         };
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Không thể kết nối ntfy.sh';
         setStatus('error');
         setLastError(msg);
-        return { ok: false, message: msg };
+        return { ok: false, message: msg, mergedCount: 0 };
+      } finally {
+        pullingRef.current = false;
       }
     },
     [config, applyDecodedPayload]
@@ -189,8 +219,8 @@ export function useBotSync({ onMerge }: UseBotSyncOptions) {
           familyCode: config.familyCode.trim().toUpperCase(),
           familyPin: config.familyPin.trim(),
           users: {
-            him: { name: 'Bảo', color: '#4C8DFF', role: 'Chồng' },
-            her: { name: 'Oanh', color: '#FF7EB6', role: 'Vợ' },
+            him: { name: 'Bảo', color: '#0EA5E9', role: 'Chồng' },
+            her: { name: 'Oanh', color: '#EC4899', role: 'Vợ' },
           },
           wallets: data.funds.map((f) => fundToBotWallet(f, nowTs)),
           deletedTxIds: deletedTxIds.slice(-200),
@@ -219,7 +249,7 @@ export function useBotSync({ onMerge }: UseBotSyncOptions) {
     [config, topic]
   );
 
-  // Realtime SSE listener khi đang bật đồng bộ Bot
+  // Realtime SSE + tự kéo khi quay lại từ Telegram + poll dự phòng 15s (cho iOS/Android)
   useEffect(() => {
     if (!config.enabled) {
       setStatus('disconnected');
@@ -228,6 +258,20 @@ export function useBotSync({ onMerge }: UseBotSyncOptions) {
 
     let closed = false;
     void pullFromBot('24h');
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        void pullFromBot('24h', undefined, { silent: true });
+      }
+    };
+    window.addEventListener('focus', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
+
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void pullFromBot('24h', undefined, { silent: true });
+      }
+    }, 15000);
 
     const es = new EventSource(`https://ntfy.sh/${encodeURIComponent(topic)}/sse`);
 
@@ -256,10 +300,13 @@ export function useBotSync({ onMerge }: UseBotSyncOptions) {
         const packet = JSON.parse(rawMsg);
         const decoded = await decryptBotE2EE(packet, config.familyCode, config.familyPin);
         if (!decoded) return;
-        applyDecodedPayload(decoded, config.deviceId);
+        const added = applyDecodedPayload(decoded, config.deviceId, isDemoRef.current);
         setLastSyncedAt(
           new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
         );
+        if (added > 0) {
+          onNewDataRef.current?.(added);
+        }
       } catch {
         // Ignore malformed SSE packet
       }
@@ -268,15 +315,26 @@ export function useBotSync({ onMerge }: UseBotSyncOptions) {
     es.onerror = () => {
       if (!closed) {
         setStatus('error');
-        setLastError('Mất kết nối SSE tạm thời — trình duyệt sẽ tự thử lại.');
+        setLastError('Mất kết nối SSE tạm thời — đang dùng chế độ tự động kiểm tra 15s.');
       }
     };
 
     return () => {
       closed = true;
+      window.removeEventListener('focus', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
+      window.clearInterval(pollTimer);
       es.close();
     };
-  }, [config.enabled, config.familyCode, config.familyPin, config.deviceId, topic, pullFromBot, applyDecodedPayload]);
+  }, [
+    config.enabled,
+    config.familyCode,
+    config.familyPin,
+    config.deviceId,
+    topic,
+    pullFromBot,
+    applyDecodedPayload,
+  ]);
 
   const connect = useCallback(
     async (

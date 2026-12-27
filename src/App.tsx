@@ -38,8 +38,18 @@ export default function App() {
     data: store.data,
     onReplaceData: store.replaceAllData,
   });
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const showGlobalToast = (msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => setToastMsg(null), 3500);
+  };
+
   const bot = useBotSync({
+    isDemoData: store.data.isDemoData,
     onMerge: store.mergeFromBot,
+    onNewData: (count) => {
+      showGlobalToast(`Đã đồng bộ ${count} giao dịch từ Bot Ví Đôi!`);
+    },
   });
 
   // Tự động đẩy thay đổi cục bộ sang Bot Ví Đôi (không echo gói tin nhận từ Bot)
@@ -171,6 +181,19 @@ export default function App() {
       {/* Main Content */}
       <main className="flex-1 min-w-0 px-4 pt-4 pb-28 md:p-8">
         <div className="max-w-2xl mx-auto">
+          {toastMsg && (
+            <div className="mb-3 px-3.5 py-2.5 rounded-2xl bg-indigo-600 text-white text-xs font-semibold shadow-md flex items-center justify-between gap-2">
+              <span>{toastMsg}</span>
+              <button
+                type="button"
+                onClick={() => setToastMsg(null)}
+                className="text-white/80 hover:text-white"
+                aria-label="Đóng thông báo"
+              >
+                ✕
+              </button>
+            </div>
+          )}
           {updateReg && (
             <div className="mb-3 p-3 rounded-2xl bg-emerald-600 text-white text-xs shadow-md flex items-center justify-between gap-3">
               <span className="font-medium">Đã có phiên bản WebApp mới!</span>
@@ -190,8 +213,14 @@ export default function App() {
               periodMode={periodMode}
               selectedMonth={selectedMonth}
               hideBalance={hideBalance}
-              botOnline={bot.config.enabled && bot.status === 'connected'}
-              onOpenBotSettings={() => setTab('family')}
+              botStatus={bot.status}
+              onQuickSyncBot={() => {
+                if (!bot.config.enabled) {
+                  setTab('family');
+                  return;
+                }
+                void bot.pullFromBot('24h').then((r) => showGlobalToast(r.message));
+              }}
               onScopeChange={setScope}
               onShiftPeriod={handleShiftPeriod}
               onPeriodModeChange={setPeriodMode}
