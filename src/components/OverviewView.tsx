@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Bot, Eye, EyeOff, RefreshCw } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Bot, Eye, EyeOff, RefreshCw, X } from 'lucide-react';
 import {
   CategoryGroup,
   FinanceData,
@@ -61,6 +61,11 @@ export function OverviewView({
   onGoHistory,
 }: OverviewViewProps) {
   const [metric, setMetric] = useState<CategoryGroup>('expense');
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedCategory(null);
+  }, [scope, selectedMonth, periodMode]);
 
   const mineOwner = data.currentUser === 'Vợ' ? 'wife' : 'husband';
   const visibleFunds = data.funds.filter((f) => {
@@ -145,7 +150,39 @@ export function OverviewView({
 
   const incomeGroups = groupSimple(incomeTx);
   const expenseGroups = groupSimple(expenseTx);
-  const recentTx = periodTx.slice(0, 5);
+
+  const activeList =
+    metric === 'income' ? incomeTx : metric === 'invest' ? investTx : expenseTx;
+  const shownList = selectedCategory
+    ? activeList.filter((t) => (t.category || 'Khác') === selectedCategory)
+    : activeList;
+  const shownTotal = shownList.reduce((s, t) => s + t.amount, 0);
+
+  const metricMeta =
+    metric === 'income'
+      ? {
+          title: 'Toàn bộ khoản thu trong kỳ',
+          badge: 'bg-emerald-50 text-emerald-700',
+          totalText: 'text-emerald-600',
+          activeCat: 'border-emerald-300 bg-emerald-50/70',
+        }
+      : metric === 'invest'
+        ? {
+            title: 'Toàn bộ giao dịch đầu tư trong kỳ',
+            badge: 'bg-sky-50 text-sky-700',
+            totalText: shownTotal < 0 ? 'text-sky-600' : 'text-teal-600',
+            activeCat: 'border-sky-300 bg-sky-50/70',
+          }
+        : {
+            title: 'Toàn bộ khoản chi trong kỳ',
+            badge: 'bg-rose-50 text-rose-600',
+            totalText: 'text-rose-500',
+            activeCat: 'border-rose-300 bg-rose-50/70',
+          };
+
+  const toggleCategory = (name: string) => {
+    setSelectedCategory((prev) => (prev === name ? null : name));
+  };
 
   const renderDeltaPill = (
     d: { pct: number; label: string } | null,
@@ -319,7 +356,10 @@ export function OverviewView({
       <div className="grid grid-cols-3 gap-2.5">
         <button
           type="button"
-          onClick={() => setMetric('income')}
+          onClick={() => {
+            setMetric('income');
+            setSelectedCategory(null);
+          }}
           title={formatPlainVND(totalIncome, hideBalance)}
           className={`p-3 rounded-2xl text-left border transition-all shadow-sm ${
             metric === 'income'
@@ -327,9 +367,12 @@ export function OverviewView({
               : 'bg-white border-slate-100 hover:border-emerald-200'
           }`}
         >
-          <div className="flex items-center gap-1.5 text-xs text-slate-500">
-            <span className="w-2 h-2 rounded-full bg-emerald-500" />
-            <span className="font-medium">Thu</span>
+          <div className="flex items-center justify-between gap-1 text-xs text-slate-500">
+            <span className="flex items-center gap-1.5 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+              <span className="font-medium">Thu</span>
+            </span>
+            <span className="text-slate-400 tabular-nums shrink-0">{incomeTx.length}</span>
           </div>
           <div className="text-base font-bold text-emerald-600 tabular-nums mt-1 truncate">
             {formatCompactVND(totalIncome, hideBalance)}
@@ -339,7 +382,10 @@ export function OverviewView({
 
         <button
           type="button"
-          onClick={() => setMetric('expense')}
+          onClick={() => {
+            setMetric('expense');
+            setSelectedCategory(null);
+          }}
           title={formatPlainVND(totalExpense, hideBalance)}
           className={`p-3 rounded-2xl text-left border transition-all shadow-sm ${
             metric === 'expense'
@@ -347,9 +393,12 @@ export function OverviewView({
               : 'bg-white border-slate-100 hover:border-rose-200'
           }`}
         >
-          <div className="flex items-center gap-1.5 text-xs text-slate-500">
-            <span className="w-2 h-2 rounded-full bg-rose-400" />
-            <span className="font-medium">Chi</span>
+          <div className="flex items-center justify-between gap-1 text-xs text-slate-500">
+            <span className="flex items-center gap-1.5 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-rose-400 shrink-0" />
+              <span className="font-medium">Chi</span>
+            </span>
+            <span className="text-slate-400 tabular-nums shrink-0">{expenseTx.length}</span>
           </div>
           <div className="text-base font-bold text-rose-500 tabular-nums mt-1 truncate">
             {formatCompactVND(totalExpense, hideBalance)}
@@ -359,7 +408,10 @@ export function OverviewView({
 
         <button
           type="button"
-          onClick={() => setMetric('invest')}
+          onClick={() => {
+            setMetric('invest');
+            setSelectedCategory(null);
+          }}
           title={formatPlainVND(netInvest, hideBalance)}
           className={`p-3 rounded-2xl text-left border transition-all shadow-sm ${
             metric === 'invest'
@@ -367,9 +419,12 @@ export function OverviewView({
               : 'bg-white border-slate-100 hover:border-sky-200'
           }`}
         >
-          <div className="flex items-center gap-1.5 text-xs text-slate-500">
-            <span className="w-2 h-2 rounded-full bg-sky-500" />
-            <span className="font-medium">Đầu tư</span>
+          <div className="flex items-center justify-between gap-1 text-xs text-slate-500">
+            <span className="flex items-center gap-1.5 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-sky-500 shrink-0" />
+              <span className="font-medium">Đầu tư</span>
+            </span>
+            <span className="text-slate-400 tabular-nums shrink-0">{investTx.length}</span>
           </div>
           <div className="text-base font-bold text-sky-600 tabular-nums mt-1 truncate">
             {formatCompactVND(netInvest, hideBalance)}
@@ -393,12 +448,22 @@ export function OverviewView({
             </span>
           </div>
           {incomeGroups.length ? (
-            <div className="space-y-2.5">
+            <div className="space-y-1.5">
               {incomeGroups.map((g) => {
                 const pct = totalIncome > 0 ? Math.round((g.total / totalIncome) * 100) : 0;
                 const cs = getColorStyle('income', g.name);
+                const active = selectedCategory === g.name;
                 return (
-                  <div key={g.name} className="space-y-1">
+                  <button
+                    key={g.name}
+                    type="button"
+                    onClick={() => toggleCategory(g.name)}
+                    className={`w-full text-left p-2 rounded-xl border space-y-1 transition-all ${
+                      active
+                        ? metricMeta.activeCat
+                        : 'border-transparent hover:bg-slate-50'
+                    }`}
+                  >
                     <div className="flex items-center justify-between text-xs gap-2">
                       <span className="flex items-center gap-1.5 font-medium text-slate-700 truncate">
                         <span className={`w-2 h-2 rounded-full ${cs.dot} shrink-0`} />
@@ -412,9 +477,12 @@ export function OverviewView({
                     <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
                       <div className={`h-full rounded-full ${cs.bar}`} style={{ width: `${pct}%` }} />
                     </div>
-                  </div>
+                  </button>
                 );
               })}
+              <p className="text-xs text-slate-400 pt-1">
+                Chạm vào một danh mục để lọc nhanh danh sách bên dưới.
+              </p>
             </div>
           ) : (
             <p className="text-xs text-slate-400">Chưa có khoản thu trong kỳ này.</p>
@@ -436,12 +504,22 @@ export function OverviewView({
             </span>
           </div>
           {expenseGroups.length ? (
-            <div className="space-y-2.5">
+            <div className="space-y-1.5">
               {expenseGroups.map((g) => {
                 const pct = totalExpense > 0 ? Math.round((g.total / totalExpense) * 100) : 0;
                 const cs = getColorStyle('expense', g.name);
+                const active = selectedCategory === g.name;
                 return (
-                  <div key={g.name} className="space-y-1">
+                  <button
+                    key={g.name}
+                    type="button"
+                    onClick={() => toggleCategory(g.name)}
+                    className={`w-full text-left p-2 rounded-xl border space-y-1 transition-all ${
+                      active
+                        ? metricMeta.activeCat
+                        : 'border-transparent hover:bg-slate-50'
+                    }`}
+                  >
                     <div className="flex items-center justify-between text-xs gap-2">
                       <span className="flex items-center gap-1.5 font-medium text-slate-700 truncate">
                         <span className={`w-2 h-2 rounded-full ${cs.dot} shrink-0`} />
@@ -455,9 +533,12 @@ export function OverviewView({
                     <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
                       <div className={`h-full rounded-full ${cs.bar}`} style={{ width: `${pct}%` }} />
                     </div>
-                  </div>
+                  </button>
                 );
               })}
+              <p className="text-xs text-slate-400 pt-1">
+                Chạm vào một danh mục để lọc nhanh danh sách bên dưới.
+              </p>
             </div>
           ) : (
             <p className="text-xs text-slate-400">Chưa có khoản chi trong kỳ này.</p>
@@ -498,13 +579,23 @@ export function OverviewView({
             </div>
           </div>
           {investGroups.length ? (
-            <div className="space-y-2.5 pt-1">
+            <div className="space-y-1.5 pt-1">
               {investGroups.map((g) => {
                 const inPct = Math.round((g.inTotal / maxInvestFlow) * 100);
                 const outPct = Math.round((g.outTotal / maxInvestFlow) * 100);
                 const cs = getColorStyle('invest', g.name);
+                const active = selectedCategory === g.name;
                 return (
-                  <div key={g.name} className="space-y-1">
+                  <button
+                    key={g.name}
+                    type="button"
+                    onClick={() => toggleCategory(g.name)}
+                    className={`w-full text-left p-2 rounded-xl border space-y-1 transition-all ${
+                      active
+                        ? metricMeta.activeCat
+                        : 'border-transparent hover:bg-slate-50'
+                    }`}
+                  >
                     <div className="flex items-center justify-between text-xs gap-2">
                       <span className="flex items-center gap-1.5 font-medium text-slate-700 truncate">
                         <span className={`w-2 h-2 rounded-full ${cs.dot} shrink-0`} />
@@ -536,9 +627,12 @@ export function OverviewView({
                       <span>Mua: {formatPlainVND(g.inTotal, hideBalance)}</span>
                       <span>Rút/Lời: {formatPlainVND(g.outTotal, hideBalance)}</span>
                     </div>
-                  </div>
+                  </button>
                 );
               })}
+              <p className="text-xs text-slate-400 pt-1">
+                Chạm vào một danh mục để lọc nhanh danh sách bên dưới.
+              </p>
             </div>
           ) : (
             <p className="text-xs text-slate-400">Chưa có khoản đầu tư trong kỳ này.</p>
@@ -546,30 +640,55 @@ export function OverviewView({
         </div>
       )}
 
-      {/* 4. Recent Transactions */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between px-0.5">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            Gần đây trong kỳ <span className="normal-case font-normal">· Chạm để sửa</span>
-          </h2>
-          <button
-            type="button"
-            onClick={onGoHistory}
-            className="text-xs font-semibold text-emerald-600 hover:text-emerald-700"
-          >
-            Xem tất cả
-          </button>
+      {/* 4. Full Drill-down List for Active Metric (Thu / Chi / Đầu tư) */}
+      <div className="rounded-2xl bg-white border border-slate-100 shadow-sm overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600 truncate">
+              {selectedCategory ?? metricMeta.title}
+            </h2>
+            <span
+              className={`px-2 py-0.5 rounded-full text-xs font-semibold shrink-0 tabular-nums ${metricMeta.badge}`}
+            >
+              {shownList.length} khoản
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {selectedCategory && (
+              <button
+                type="button"
+                onClick={() => setSelectedCategory(null)}
+                className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200 text-xs font-semibold flex items-center gap-1"
+              >
+                Tất cả
+                <X className="w-3 h-3" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onGoHistory}
+              className="text-xs font-semibold text-emerald-600 hover:text-emerald-700"
+            >
+              Xem Sổ ghi
+            </button>
+          </div>
         </div>
-        <div className="rounded-2xl bg-white border border-slate-100 shadow-sm divide-y divide-slate-100 px-3.5">
-          {recentTx.length ? (
-            recentTx.map((tx) => (
+        <div className="divide-y divide-slate-100 px-3.5">
+          {shownList.length ? (
+            shownList.map((tx) => (
               <TransactionRow key={tx.id} tx={tx} hideBalance={hideBalance} onEdit={onEditTx} />
             ))
           ) : (
             <p className="py-6 text-center text-xs text-slate-400">
-              Chưa có giao dịch trong kỳ này.
+              Chưa có giao dịch thuộc nhóm này trong kỳ.
             </p>
           )}
+        </div>
+        <div className="px-4 py-2.5 bg-slate-50/90 border-t border-slate-100 flex items-center justify-between text-xs">
+          <span className="text-slate-500">Tổng cộng danh sách đang hiện</span>
+          <span className={`font-bold tabular-nums ${metricMeta.totalText}`}>
+            {formatVND(shownTotal, hideBalance)}
+          </span>
         </div>
       </div>
     </div>

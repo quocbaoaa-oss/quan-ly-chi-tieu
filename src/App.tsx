@@ -75,6 +75,7 @@ export default function App() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [modalDefaultDate, setModalDefaultDate] = useState<string | null>(null);
   const [updateReg, setUpdateReg] = useState<ServiceWorkerRegistration | null>(null);
 
   useEffect(() => {
@@ -91,13 +92,15 @@ export default function App() {
     setSelectedMonth((prev) => addMonthsYM(prev, step));
   };
 
-  const openNewTx = () => {
+  const openNewTx = (defaultDate?: string) => {
     setEditingTx(null);
+    setModalDefaultDate(defaultDate ?? null);
     setModalOpen(true);
   };
 
   const openEditTx = (tx: Transaction) => {
     setEditingTx(tx);
+    setModalDefaultDate(null);
     setModalOpen(true);
   };
 
@@ -121,7 +124,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={openNewTx}
+            onClick={() => openNewTx()}
             className="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white text-sm font-semibold shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 hover:brightness-105 active:scale-[0.99] transition-all"
           >
             <Plus className="w-4 h-4" />
@@ -244,6 +247,8 @@ export default function App() {
               hideBalance={hideBalance}
               onShiftPeriod={handleShiftPeriod}
               onPeriodModeChange={setPeriodMode}
+              onChangeMonth={setSelectedMonth}
+              onAddTxForDate={(dateISO) => openNewTx(dateISO)}
               onEditTx={openEditTx}
             />
           )}
@@ -346,7 +351,7 @@ export default function App() {
         <div className="flex justify-center -mt-6">
           <button
             type="button"
-            onClick={openNewTx}
+            onClick={() => openNewTx()}
             aria-label="Ghi giao dịch mới"
             className="w-13 h-13 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-400 text-white shadow-lg shadow-emerald-500/30 flex items-center justify-center active:scale-95 transition-transform"
           >
@@ -376,6 +381,7 @@ export default function App() {
       <TransactionModal
         open={modalOpen}
         editingTx={editingTx}
+        defaultDate={modalDefaultDate}
         currentUser={store.data.currentUser}
         funds={store.data.funds}
         categories={store.data.categories}

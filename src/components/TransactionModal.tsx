@@ -15,6 +15,7 @@ import { getTodayISO } from '../utils/period';
 interface TransactionModalProps {
   open: boolean;
   editingTx: Transaction | null;
+  defaultDate?: string | null;
   currentUser: MemberRole;
   funds: FundItem[];
   categories: Record<CategoryGroup, CategoryItem[]>;
@@ -29,6 +30,7 @@ const KEYPAD = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '000', '0', 'back']
 export function TransactionModal({
   open,
   editingTx,
+  defaultDate,
   currentUser,
   funds,
   categories,
@@ -76,11 +78,11 @@ export function TransactionModal({
       setWallet(funds[0]?.name ?? 'Tài khoản Timo');
       setToWallet(funds.find((f) => f.name !== funds[0]?.name)?.name ?? 'MB Chồng (*9999)');
       setWho(currentUser);
-      setDate(getTodayISO());
+      setDate(defaultDate || getTodayISO());
       setReimburse(false);
       setNote('');
     }
-  }, [open, editingTx, currentUser, funds, categories]);
+  }, [open, editingTx, defaultDate, currentUser, funds, categories]);
 
   if (!open) return null;
 
