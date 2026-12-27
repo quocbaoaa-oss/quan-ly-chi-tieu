@@ -211,12 +211,12 @@ export function BotSyncCard({
             <span className="text-emerald-700 font-medium">Ví chung (2 vợ chồng)</span>
           </div>
           <div className="px-2.5 py-1.5 rounded-xl bg-white/80 border border-sky-100 flex items-center justify-between gap-2">
-            <span className="font-semibold text-slate-700">MB *9999 (Chồng)</span>
-            <span className="text-sky-700 font-medium">Theo người gửi</span>
+            <span className="font-semibold text-slate-700">Tele Quốc Bảo</span>
+            <span className="text-sky-700 font-medium">MB Chồng (*9999)</span>
           </div>
           <div className="px-2.5 py-1.5 rounded-xl bg-white/80 border border-rose-100 flex items-center justify-between gap-2">
-            <span className="font-semibold text-slate-700">MB *9999 (Vợ)</span>
-            <span className="text-rose-700 font-medium">Theo người gửi</span>
+            <span className="font-semibold text-slate-700">Tele Hoàng Oanh</span>
+            <span className="text-rose-700 font-medium">MB Vợ (*9999)</span>
           </div>
           <div className="px-2.5 py-1.5 rounded-xl bg-white/80 border border-rose-100 flex items-center justify-between gap-2">
             <span className="font-semibold text-slate-700">Thẻ tín dụng</span>

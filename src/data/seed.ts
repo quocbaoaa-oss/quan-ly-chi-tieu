@@ -49,7 +49,7 @@ export function createSeedData(): FinanceData {
   const yesterday = `${yestDate.getFullYear()}-${String(yestDate.getMonth() + 1).padStart(2, '0')}-${String(yestDate.getDate()).padStart(2, '0')}`;
 
   return {
-    familyName: 'Nhà Gấu & Mèo',
+    familyName: 'Nhà Bảo & Oanh',
     currentUser: 'Chồng',
     isDemoData: true,
     funds: [
@@ -314,7 +314,7 @@ export function createSeedData(): FinanceData {
   };
 }
 
-export function createBlankData(familyName = 'Nhà Gấu & Mèo'): FinanceData {
+export function createBlankData(familyName = 'Nhà Bảo & Oanh'): FinanceData {
   return {
     familyName,
     currentUser: 'Chồng',

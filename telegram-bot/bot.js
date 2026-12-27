@@ -223,8 +223,8 @@ function loadDB() {
   }
   return ensureWallets({
     users: {
-      him: { name: 'Bảo', color: '#0EA5E9', role: 'Chồng' },
-      her: { name: 'Oanh', color: '#EC4899', role: 'Vợ' },
+      him: { name: 'Quốc Bảo', color: '#0EA5E9', role: 'Chồng' },
+      her: { name: 'Hoàng Oanh', color: '#EC4899', role: 'Vợ' },
     },
     telegramUsers: {}, // { [telegramUserId]: 'him' | 'her' }
     wallets: [],
@@ -500,8 +500,31 @@ async function tg(method, body) {
   return res.json();
 }
 
-function getRole(userId) {
-  return DB.telegramUsers[String(userId)] || 'him';
+/**
+ * Tự nhận diện người gửi Telegram:
+ * - Hoàng Oanh -> 'her' (Vợ)
+ * - Quốc Bảo   -> 'him' (Chồng)
+ */
+function detectRoleFromTelegramUser(from) {
+  if (!from) return 'him';
+  const raw = `${from.first_name || ''} ${from.last_name || ''} ${from.username || ''}`;
+  const norm = normalizeText(raw);
+  if (/(hoang oanh|\boanh\b)/.test(norm)) return 'her';
+  if (/(quoc bao|\bbao\b)/.test(norm)) return 'him';
+  return 'him';
+}
+
+function getRole(from) {
+  const userId = from && from.id != null ? String(from.id) : '';
+  if (userId && DB && DB.telegramUsers && DB.telegramUsers[userId]) {
+    return DB.telegramUsers[userId];
+  }
+  const detected = detectRoleFromTelegramUser(from);
+  if (userId && DB && DB.telegramUsers) {
+    DB.telegramUsers[userId] = detected;
+    saveDB();
+  }
+  return detected;
 }
 
 function buildPreviewText(bill) {
@@ -509,7 +532,7 @@ function buildPreviewText(bill) {
   const lines = [
     `🧾 <b>Phát hiện biến động số dư</b>`,
     `• Tài khoản phân loại: <b>${wName}</b>`,
-    `• Người gửi: <b>${bill.who === 'her' ? 'Vợ (Oanh)' : 'Chồng (Bảo)'}</b>`,
+    `• Người gửi: <b>${bill.who === 'her' ? 'Vợ (Hoàng Oanh)' : 'Chồng (Quốc Bảo)'}</b>`,
     `• Giao dịch mới hợp lệ: <b>${bill.validItems.length}</b>`,
   ];
   if (bill.duplicates.length > 0) {
@@ -643,7 +666,7 @@ async function handleUpdate(update) {
   if (!msg) return;
   const chatId = msg.chat.id;
   const userId = msg.from?.id;
-  const senderRole = getRole(userId);
+  const senderRole = getRole(msg.from);
   const text = (msg.text || '').trim();
 
   // Commands
@@ -653,9 +676,10 @@ async function handleUpdate(update) {
       parse_mode: 'HTML',
       text:
         `<b>🤖 Bot Ví Đôi v2.0 — Phân loại 4 tài khoản</b>\n\n` +
-        `1. Chọn vai trò Telegram của bạn:\n` +
-        `   • <code>/role chong</code> (Bảo — MB *9999 Chồng)\n` +
-        `   • <code>/role vo</code> (Oanh — MB *9999 Vợ &amp; Thẻ tín dụng)\n\n` +
+        `1. Bot tự nhận diện tài khoản Telegram theo tên:\n` +
+        `   • <b>Quốc Bảo</b> → MB Chồng (*9999)\n` +
+        `   • <b>Hoàng Oanh</b> → MB Vợ (*9999)\n` +
+        `   <i>(Có thể đổi thủ công bằng <code>/role chong</code> hoặc <code>/role vo</code>)</i>\n\n` +
         `2. <b>Gửi ảnh chụp biến động số dư</b> (Timo, MB *9999, Thẻ tín dụng) — Bot tự nhận diện, phân loại &amp; chống trùng 3 tầng!\n\n` +
         `3. <b>Ghi nhanh bằng tin nhắn:</b>\n` +
         `   • <code>cf 45k timo</code>\n` +
@@ -674,7 +698,7 @@ async function handleUpdate(update) {
     return tg('sendMessage', {
       chat_id: chatId,
       parse_mode: 'HTML',
-      text: `✅ Đã đặt vai trò của bạn là: <b>${role === 'her' ? 'Vợ (Oanh)' : 'Chồng (Bảo)'}</b>`,
+      text: `✅ Đã đặt vai trò của bạn là: <b>${role === 'her' ? 'Vợ (Hoàng Oanh)' : 'Chồng (Quốc Bảo)'}</b>`,
     });
   }
 
@@ -827,6 +851,7 @@ async function main() {
 module.exports = {
   DEFAULT_WALLETS,
   hashSecretTopic,
+  detectRoleFromTelegramUser,
   resolveWalletFromContext,
   findDuplicateTx,
   normalizeText,

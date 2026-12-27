@@ -1,4 +1,4 @@
-# Nhà Gấu & Mèo — Quản Lý Chi Tiêu Gia Đình (Web/PWA)
+# Nhà Bảo & Oanh — Quản Lý Chi Tiêu Gia Đình (Web/PWA)
 
 Ứng dụng Web/PWA quản lý chi tiêu dành cho gia đình 2 vợ chồng theo phong cách **Bright & Fresh Family FinTech**, xây dựng bằng **Vite + React + TypeScript + Tailwind CSS v4 + Lucide Icons**.
 

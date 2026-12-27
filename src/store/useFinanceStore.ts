@@ -42,7 +42,10 @@ function loadInitialData(): FinanceData {
         Array.isArray(parsed.goals)
       ) {
         return {
-          familyName: parsed.familyName || 'Nhà Gấu & Mèo',
+          familyName:
+            !parsed.familyName || parsed.familyName === 'Nhà Gấu & Mèo'
+              ? 'Nhà Bảo & Oanh'
+              : parsed.familyName,
           currentUser: parsed.currentUser === 'Vợ' ? 'Vợ' : 'Chồng',
           funds: parsed.funds,
           categories: parsed.categories,
@@ -453,7 +456,10 @@ export function useFinanceStore() {
         return { ok: false, message: 'File JSON không đúng định dạng sao lưu.' };
       }
       setData({
-        familyName: parsed.familyName || 'Nhà Gấu & Mèo',
+        familyName:
+          !parsed.familyName || parsed.familyName === 'Nhà Gấu & Mèo'
+            ? 'Nhà Bảo & Oanh'
+            : parsed.familyName,
         currentUser: parsed.currentUser === 'Vợ' ? 'Vợ' : 'Chồng',
         funds: parsed.funds,
         categories: parsed.categories,

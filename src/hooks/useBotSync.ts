@@ -219,8 +219,8 @@ export function useBotSync({ isDemoData = false, onMerge, onNewData }: UseBotSyn
           familyCode: config.familyCode.trim().toUpperCase(),
           familyPin: config.familyPin.trim(),
           users: {
-            him: { name: 'Bảo', color: '#0EA5E9', role: 'Chồng' },
-            her: { name: 'Oanh', color: '#EC4899', role: 'Vợ' },
+            him: { name: 'Quốc Bảo', color: '#0EA5E9', role: 'Chồng' },
+            her: { name: 'Hoàng Oanh', color: '#EC4899', role: 'Vợ' },
           },
           wallets: data.funds.map((f) => fundToBotWallet(f, nowTs)),
           deletedTxIds: deletedTxIds.slice(-200),

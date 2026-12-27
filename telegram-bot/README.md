@@ -7,8 +7,8 @@ Bot Telegram chạy Node.js 18+ thuần (không cần `npm install`), tự độ
 | Mã ví | Tên hiển thị | Chủ sở hữu | Quy tắc phân loại tự động |
 | :--- | :--- | :--- | :--- |
 | `timo` | **Tài khoản Timo** | Ví chung (2 vợ chồng) | Mọi ảnh/tin nhắn có `Timo` / `BVBank` |
-| `mb_him` | **MB Chồng (*9999)** | Chồng | Ảnh/tin nhắn `MB` / `*9999` do **Chồng** gửi |
-| `mb_her` | **MB Vợ (*9999)** | Vợ | Ảnh/tin nhắn `MB` / `*9999` do **Vợ** gửi |
+| `mb_him` | **MB Chồng (*9999)** | Chồng (Quốc Bảo) | Ảnh/tin nhắn từ **Tele Quốc Bảo** (hoặc caption ghi `chồng`/`bảo`) |
+| `mb_her` | **MB Vợ (*9999)** | Vợ (Hoàng Oanh) | Ảnh/tin nhắn từ **Tele Hoàng Oanh** (hoặc caption ghi `vợ`/`oanh`) |
 | `credit_her` | **Thẻ tín dụng (Vợ)** | Vợ | Mọi ảnh/tin nhắn có `Thẻ tín dụng` / `Visa` / `Mastercard` / `JCB` |
 
 ## Chống ghi chép trùng lặp 3 tầng
@@ -26,7 +26,7 @@ Bot Telegram chạy Node.js 18+ thuần (không cần `npm install`), tự độ
 2. Khởi chạy:
    - **Node.js:** `node bot.js`
    - **Docker:** `docker compose up -d --build`
-3. Trên Telegram, mỗi người gửi lệnh 1 lần để Bot biết ai là người gửi (quan trọng để tách **MB Chồng *9999** và **MB Vợ *9999**):
+3. Bot **tự nhận diện người gửi qua tên Telegram** (**Quốc Bảo** → `MB Chồng *9999`, **Hoàng Oanh** → `MB Vợ *9999`). Nếu muốn chỉnh thủ công:
    - Chồng: `/role chong`
    - Vợ: `/role vo`
 4. Chụp ảnh biến động số dư gửi vào chat → kiểm tra bảng duyệt → bấm **✅ Xác nhận lưu** (hoặc đổi nhanh sang 1 trong 4 ví bằng 1 chạm).

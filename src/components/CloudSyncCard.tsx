@@ -244,7 +244,7 @@ export function CloudSyncCard({
             type="text"
             value={houseName}
             onChange={(e) => setHouseName(e.target.value)}
-            placeholder="Tên Nhà chung (vd: Nhà Gấu & Mèo)"
+            placeholder="Tên Nhà chung (vd: Nhà Bảo & Oanh)"
             className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"
           />
         ) : (
