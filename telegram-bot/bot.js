@@ -120,29 +120,40 @@ function normalizeText(str) {
 }
 
 /**
- * Phân loại tự động 4 tài khoản:
- * - Timo / BVBank -> 'timo' (Ví chung)
- * - Thẻ tín dụng / Visa / Mastercard / JCB -> 'credit_her' (Vợ)
- * - MB / MBBank / *9999 -> kiểm tra caption ép vai trò, mặc định theo người gửi Telegram
+ * Phân loại tự động 4 tài khoản (ưu tiên người gửi Telegram):
+ * 1. Timo / BVBank / Bản Việt (dù Chồng hay Vợ gửi) -> 'timo' (Ví chung)
+ * 2. Chồng gửi ảnh/tin không phải Timo -> LUÔN 'mb_him' (MB Chồng *9999)
+ * 3. Vợ gửi ảnh/tin không phải Timo:
+ *    - Thẻ tín dụng / Credit / Visa / Mastercard / JCB -> 'credit_her' (Vợ)
+ *    - Còn lại -> 'mb_her' (MB Vợ *9999)
  */
 function resolveWalletFromContext({ bankText = '', caption = '', senderRole = 'him' }) {
   const combined = normalizeText(`${bankText} ${caption}`);
-  const capNorm = normalizeText(caption);
 
   if (/\b(timo|bvbank|ban viet)\b/.test(combined)) {
     return 'timo';
   }
-  if (/\b(the tin dung|tin dung|credit|visa|mastercard|master card|jcb|sao ke)\b/.test(combined)) {
+  if (senderRole === 'him') {
+    return 'mb_him';
+  }
+  if (/\b(the tin dung|tin dung|credit|visa|mastercard|master card|jcb)\b/.test(combined)) {
     return 'credit_her';
   }
-  if (/\b(mb|mbbank|mb bank|9999)\b/.test(combined)) {
-    if (/\b(vo|oanh|her)\b/.test(capNorm)) return 'mb_her';
-    if (/\b(chong|bao|him)\b/.test(capNorm)) return 'mb_him';
-    return senderRole === 'her' ? 'mb_her' : 'mb_him';
-  }
+  return 'mb_her';
+}
 
-  // Fallback theo người gửi nếu ảnh không ghi rõ ngân hàng
-  return senderRole === 'her' ? 'mb_her' : 'mb_him';
+/**
+ * Chuẩn hóa danh mục lương theo đúng người gửi (Chồng -> Lương Chồng, Vợ -> Lương Vợ).
+ */
+function normalizeCategoryByRole(category, kind, senderRole) {
+  const trimmed = String(category || '').trim();
+  if (kind === 'i') {
+    const norm = normalizeText(trimmed);
+    if (norm.includes('luong') && !norm.includes('thuong')) {
+      return senderRole === 'her' ? 'Lương Vợ' : 'Lương Chồng';
+    }
+  }
+  return trimmed;
 }
 
 function getWalletName(wallets, id) {
@@ -445,11 +456,12 @@ function parseQuickText(text, senderRole) {
   const isIncome = /^(thu|luong|nhan tien|cong)\b/.test(norm);
   const kind = isIncome ? 'i' : 'e';
   const wallet = resolveWalletFromContext({ caption: raw, senderRole });
+  const rawCategory = guessCategory(raw, kind);
   return {
     kind,
     amount: amt,
-    title: raw.replace(/\d+(?:[.,]\d+)?\s*(?:tr|triệu|trieu|k|nghin|nghìn)?/gi, '').trim() || guessCategory(raw, kind),
-    category: guessCategory(raw, kind),
+    title: raw.replace(/\d+(?:[.,]\d+)?\s*(?:tr|triệu|trieu|k|nghin|nghìn)?/gi, '').trim() || rawCategory,
+    category: normalizeCategoryByRole(rawCategory, kind, senderRole),
     wallet,
     who: senderRole,
   };
@@ -507,19 +519,23 @@ Chú ý: đọc ĐẦY ĐỦ tất cả giao dịch hiển thị trên ảnh, b�
 
   const items = Array.isArray(parsed.items)
     ? parsed.items
-        .map((it) => ({
-          kind: it.kind === 'i' ? 'i' : 'e',
-          amount: Math.abs(Math.round(Number(it.amount) || 0)),
-          title: String(it.title || it.category || 'Giao dịch ngân hàng').trim(),
-          category: String(it.category || guessCategory(it.title, it.kind)).trim(),
-          day: Number(it.day) || now.getDate(),
-          month: Number(it.month) || now.getMonth() + 1,
-          year: Number(it.year) || now.getFullYear(),
-          txTime: String(it.txTime || '').trim(),
-          refCode: String(it.refCode || '').trim(),
-          wallet,
-          who: senderRole,
-        }))
+        .map((it) => {
+          const kind = it.kind === 'i' ? 'i' : 'e';
+          const rawCat = String(it.category || guessCategory(it.title, kind)).trim();
+          return {
+            kind,
+            amount: Math.abs(Math.round(Number(it.amount) || 0)),
+            title: String(it.title || rawCat || 'Giao dịch ngân hàng').trim(),
+            category: normalizeCategoryByRole(rawCat, kind, senderRole),
+            day: Number(it.day) || now.getDate(),
+            month: Number(it.month) || now.getMonth() + 1,
+            year: Number(it.year) || now.getFullYear(),
+            txTime: String(it.txTime || '').trim(),
+            refCode: String(it.refCode || '').trim(),
+            wallet,
+            who: senderRole,
+          };
+        })
         .filter((it) => it.amount > 0)
     : [];
 
@@ -668,7 +684,16 @@ async function handleUpdate(update) {
       let skipped = bill.duplicates.length;
 
       for (let i = 0; i < bill.validItems.length; i++) {
-        const it = { ...bill.validItems[i], wallet: bill.wallet };
+        const it = {
+          ...bill.validItems[i],
+          wallet: bill.wallet,
+          who: bill.who,
+          category: normalizeCategoryByRole(
+            bill.validItems[i].category,
+            bill.validItems[i].kind,
+            bill.who
+          ),
+        };
         if (findDuplicateTx(it, DB.transactions)) {
           skipped++;
           continue;
@@ -676,7 +701,7 @@ async function handleUpdate(update) {
         const tx = {
           id: baseTs + i,
           ...it,
-          shared: it.wallet === 'timo',
+          shared: bill.wallet === 'timo',
           updatedAt: baseTs + i,
         };
         applyBalanceDelta(tx, 1);
@@ -689,12 +714,14 @@ async function handleUpdate(update) {
         await broadcastToWebApp();
       }
 
+      const ownerLabel = bill.who === 'her' ? 'Vợ (Hoàng Oanh)' : 'Chồng (Quốc Bảo)';
       await tg('answerCallbackQuery', { callback_query_id: cq.id, text: `Đã lưu ${saved.length} giao dịch!` });
       await tg('editMessageText', {
         chat_id: chatId,
         message_id: msgId,
         text:
           `✅ <b>Đã ghi sổ ${saved.length} giao dịch</b> vào <b>${getWalletName(DB.wallets, bill.wallet)}</b>` +
+          `\n👤 Ghi tên: <b>${ownerLabel}</b>` +
           (skipped > 0 ? `\n🛡 Đã bỏ qua <b>${skipped}</b> giao dịch trùng lặp.` : '') +
           `\n☁️ Đã đồng bộ E2EE sang WebApp.`,
         parse_mode: 'HTML',
@@ -911,6 +938,7 @@ module.exports = {
   hashSecretTopic,
   detectRoleFromTelegramUser,
   resolveWalletFromContext,
+  normalizeCategoryByRole,
   findDuplicateTx,
   recalculateBalances,
   normalizeText,
