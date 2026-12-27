@@ -607,21 +607,109 @@ function buildPreviewText(bill) {
   return lines.join('\n');
 }
 
-function buildPreviewKeyboard(billKey, curWallet) {
+const EXPENSE_CATEGORIES = [
+  'Ăn uống',
+  'Đi chợ',
+  'Hóa đơn',
+  'Di chuyển',
+  'Con cái',
+  'Cá nhân',
+  'Tiết kiệm có kỳ hạn',
+  'Chứng khoán / ETF',
+  'Vàng tích lũy',
+  'Quỹ mở',
+];
+
+function getCategoriesForItem(item, who) {
+  if (item && item.kind === 'i') {
+    return [
+      who === 'her' ? 'Lương Vợ' : 'Lương Chồng',
+      'Thưởng',
+      'Thu nhập thụ động',
+      'Thu khác',
+      'Tiết kiệm có kỳ hạn',
+      'Chứng khoán / ETF',
+      'Vàng tích lũy',
+      'Quỹ mở',
+    ];
+  }
+  return EXPENSE_CATEGORIES;
+}
+
+function buildPreviewKeyboard(billKey, curWallet, itemCount = 0) {
   const walletButtons = DEFAULT_WALLETS.map((w) => ({
     text: (w.id === curWallet ? '✓ ' : '') + w.name.replace(' (*9999)', ''),
     callback_data: `sw:${billKey}:${w.id}`,
   }));
-  return {
-    inline_keyboard: [
-      [
-        { text: '✅ Xác nhận lưu', callback_data: `ok:${billKey}` },
-        { text: '🗑 Hủy', callback_data: `no:${billKey}` },
-      ],
-      walletButtons.slice(0, 2),
-      walletButtons.slice(2, 4),
+  const rows = [
+    [
+      { text: '✅ Xác nhận lưu', callback_data: `ok:${billKey}` },
+      { text: '🗑 Hủy', callback_data: `no:${billKey}` },
     ],
-  };
+  ];
+  if (itemCount > 0) {
+    rows.push([
+      {
+        text: itemCount === 1 ? '🏷 Chọn danh mục' : `🏷 Chọn danh mục từng khoản (${itemCount})`,
+        callback_data: `cm:${billKey}:0`,
+      },
+    ]);
+  }
+  rows.push(walletButtons.slice(0, 2), walletButtons.slice(2, 4));
+  return { inline_keyboard: rows };
+}
+
+function buildCategoryPickerText(bill, itemIdx) {
+  const total = bill.validItems.length;
+  const item = bill.validItems[itemIdx];
+  const sign = item.kind === 'i' ? '+' : '-';
+  const wName = getWalletName(DB ? DB.wallets : DEFAULT_WALLETS, bill.wallet);
+  const ownerLabel = bill.who === 'her' ? 'Vợ (Hoàng Oanh)' : 'Chồng (Quốc Bảo)';
+  const lines = [
+    `🏷 <b>Chọn danh mục (${itemIdx + 1}/${total})</b>`,
+    `• Tài khoản: <b>${wName}</b> · Ghi tên: <b>${ownerLabel}</b>`,
+    `• Đang chọn: <b>${sign}${formatVND(item.amount)} — ${item.title}</b>`,
+    `• Danh mục hiện tại: <b>${item.category}</b>`,
+    '',
+  ];
+  bill.validItems.forEach((it, idx) => {
+    const marker = idx === itemIdx ? '👉' : '  ';
+    const s = it.kind === 'i' ? '+' : '-';
+    lines.push(`${marker} ${idx + 1}. ${s}${formatVND(it.amount)} — ${it.title} [<b>${it.category}</b>]`);
+  });
+  return lines.join('\n');
+}
+
+function buildCategoryPickerKeyboard(billKey, bill, itemIdx) {
+  const item = bill.validItems[itemIdx];
+  const cats = getCategoriesForItem(item, bill.who);
+  const rows = [];
+  for (let i = 0; i < cats.length; i += 2) {
+    const row = [];
+    for (let j = i; j < Math.min(i + 2, cats.length); j++) {
+      const cat = cats[j];
+      row.push({
+        text: (item.category === cat ? '✓ ' : '') + cat,
+        callback_data: `sc:${billKey}:${itemIdx}:${j}`,
+      });
+    }
+    rows.push(row);
+  }
+  if (bill.validItems.length > 1) {
+    const navRow = [];
+    if (itemIdx > 0) {
+      navRow.push({ text: '⬅ Khoản trước', callback_data: `cm:${billKey}:${itemIdx - 1}` });
+    }
+    if (itemIdx < bill.validItems.length - 1) {
+      navRow.push({ text: 'Khoản tiếp ➡', callback_data: `cm:${billKey}:${itemIdx + 1}` });
+    }
+    if (navRow.length > 0) rows.push(navRow);
+  }
+  rows.push([
+    { text: '↩ Xem lại danh sách', callback_data: `bk:${billKey}` },
+    { text: '✅ Xác nhận lưu', callback_data: `ok:${billKey}` },
+  ]);
+  return { inline_keyboard: rows };
 }
 
 async function handleUpdate(update) {
@@ -635,6 +723,84 @@ async function handleUpdate(update) {
       pendingBills.delete(data.slice(3));
       await tg('answerCallbackQuery', { callback_query_id: cq.id, text: 'Đã hủy.' });
       await tg('editMessageText', { chat_id: chatId, message_id: msgId, text: '🗑 Đã hủy bản nháp biến động số dư.' });
+      return;
+    }
+
+    if (data.startsWith('bk:')) {
+      const billKey = data.slice(3);
+      const bill = pendingBills.get(billKey);
+      if (!bill) {
+        await tg('answerCallbackQuery', { callback_query_id: cq.id, text: 'Bản nháp đã hết hạn.' });
+        return;
+      }
+      await tg('answerCallbackQuery', { callback_query_id: cq.id });
+      await tg('editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: buildPreviewText(bill),
+        parse_mode: 'HTML',
+        reply_markup: buildPreviewKeyboard(billKey, bill.wallet, bill.validItems.length),
+      });
+      return;
+    }
+
+    if (data.startsWith('cm:')) {
+      const [, billKey, idxRaw] = data.split(':');
+      const bill = pendingBills.get(billKey);
+      if (!bill || bill.validItems.length === 0) {
+        await tg('answerCallbackQuery', { callback_query_id: cq.id, text: 'Bản nháp đã hết hạn.' });
+        return;
+      }
+      const itemIdx = Math.max(0, Math.min(bill.validItems.length - 1, parseInt(idxRaw, 10) || 0));
+      await tg('answerCallbackQuery', { callback_query_id: cq.id });
+      await tg('editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: buildCategoryPickerText(bill, itemIdx),
+        parse_mode: 'HTML',
+        reply_markup: buildCategoryPickerKeyboard(billKey, bill, itemIdx),
+      });
+      return;
+    }
+
+    if (data.startsWith('sc:')) {
+      const [, billKey, idxRaw, catIdxRaw] = data.split(':');
+      const bill = pendingBills.get(billKey);
+      if (!bill || bill.validItems.length === 0) {
+        await tg('answerCallbackQuery', { callback_query_id: cq.id, text: 'Bản nháp đã hết hạn.' });
+        return;
+      }
+      const itemIdx = Math.max(0, Math.min(bill.validItems.length - 1, parseInt(idxRaw, 10) || 0));
+      const catIdx = parseInt(catIdxRaw, 10);
+      const cats = getCategoriesForItem(bill.validItems[itemIdx], bill.who);
+      const chosen = Number.isInteger(catIdx) && cats[catIdx] ? cats[catIdx] : null;
+      if (!chosen) {
+        await tg('answerCallbackQuery', { callback_query_id: cq.id, text: 'Danh mục không hợp lệ.' });
+        return;
+      }
+      bill.validItems[itemIdx].category = chosen;
+      const nextIdx = itemIdx + 1;
+      await tg('answerCallbackQuery', {
+        callback_query_id: cq.id,
+        text: `Khoản ${itemIdx + 1}: ${chosen}`,
+      });
+      if (nextIdx < bill.validItems.length) {
+        await tg('editMessageText', {
+          chat_id: chatId,
+          message_id: msgId,
+          text: buildCategoryPickerText(bill, nextIdx),
+          parse_mode: 'HTML',
+          reply_markup: buildCategoryPickerKeyboard(billKey, bill, nextIdx),
+        });
+      } else {
+        await tg('editMessageText', {
+          chat_id: chatId,
+          message_id: msgId,
+          text: buildPreviewText(bill),
+          parse_mode: 'HTML',
+          reply_markup: buildPreviewKeyboard(billKey, bill.wallet, bill.validItems.length),
+        });
+      }
       return;
     }
 
@@ -665,7 +831,7 @@ async function handleUpdate(update) {
         message_id: msgId,
         text: buildPreviewText(bill),
         parse_mode: 'HTML',
-        reply_markup: buildPreviewKeyboard(billKey, bill.wallet),
+        reply_markup: buildPreviewKeyboard(billKey, bill.wallet, bill.validItems.length),
       });
       return;
     }
@@ -855,7 +1021,7 @@ async function handleUpdate(update) {
         chat_id: chatId,
         parse_mode: 'HTML',
         text: buildPreviewText(bill),
-        reply_markup: buildPreviewKeyboard(billKey, bill.wallet),
+        reply_markup: buildPreviewKeyboard(billKey, bill.wallet, bill.validItems.length),
       });
     } catch (err) {
       return tg('sendMessage', { chat_id: chatId, text: `❌ Lỗi đọc ảnh AI: ${err.message}` });
@@ -939,6 +1105,8 @@ module.exports = {
   detectRoleFromTelegramUser,
   resolveWalletFromContext,
   normalizeCategoryByRole,
+  getCategoriesForItem,
+  buildCategoryPickerKeyboard,
   findDuplicateTx,
   recalculateBalances,
   normalizeText,
